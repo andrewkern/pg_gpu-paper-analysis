@@ -83,7 +83,8 @@ def load_data():
     hm = HaplotypeMatrix(
         haplotypes, positions,
         chrom_start=int(positions[0]),
-        chrom_end=int(positions[-1]))
+        chrom_end=int(positions[-1]),
+        phased=True)
 
     with open(POP_JSON) as f:
         pops = json.load(f)

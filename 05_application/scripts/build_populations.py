@@ -46,9 +46,11 @@ def main():
     west_sub = sorted(rng.choice(west_dip, N_DIP_PER_POP, replace=False).tolist())
     east_sub = sorted(rng.choice(east_dip, N_DIP_PER_POP, replace=False).tolist())
 
-    # Map diploid indices to haplotype indices
-    # Phased zarr layout: haplotype i = allele 0 of diploid i,
-    #                      haplotype i + n_samples = allele 1 of diploid i
+    # Map diploid indices to haplotype indices in the layout that
+    # ag1000g_workflow.py and ag1000g_lostruct.py build from calldata/GT:
+    # haplotype i = allele 0 of diploid i, haplotype i + n_samples = allele 1.
+    # (HaplotypeMatrix.from_zarr pairs them as 2i, 2i + 1 instead; these
+    # indices are only valid for matrices built the same way.)
     def dip_to_hap(dip_indices):
         hap = []
         for i in dip_indices:

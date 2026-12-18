@@ -78,7 +78,8 @@ def bench_pairwise_ld():
 
     # scikit-allel format: (n_var, n_dip) int8 dosages in {0,1,2}. Rogers-Huff
     # r is a diploid dosage statistic, so pg_gpu gets the same dosages.
-    gn = (haplotypes[0::2] + haplotypes[1::2]).T.astype(np.int8)
+    # haplotypes stacks allele 0 of every diploid, then allele 1.
+    gn = (haplotypes[:n_dip] + haplotypes[n_dip:]).T.astype(np.int8)
     gm = GenotypeMatrix(gn.T, positions, int(positions[0]), int(positions[-1]))
     gm.transfer_to_gpu()
 

@@ -63,7 +63,8 @@ def load_data():
     hm = HaplotypeMatrix(
         haplotypes, positions,
         chrom_start=int(positions[0]),
-        chrom_end=int(positions[-1]))
+        chrom_end=int(positions[-1]),
+        phased=True)
 
     # Load biologically meaningful population assignments
     import json
