@@ -143,6 +143,7 @@ def parse_all(n_reps):
         gpu_stats[ii] = compute_ld_statistics(
             vcf_path, rec_map_file=rec_map, pop_file=pop_file,
             pops=POPS, r_bins=R_BINS, report=False,
+            use_genotypes=False,
         )
         gpu_times.append(time.time() - t0)
     t_gpu = sum(gpu_times)

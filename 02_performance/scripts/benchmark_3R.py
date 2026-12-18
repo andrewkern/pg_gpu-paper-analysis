@@ -11,6 +11,7 @@ Produces:
   - figures/benchmark_walltimes.pdf
 """
 
+import importlib.util
 import os
 import subprocess
 import sys
@@ -27,10 +28,15 @@ OUT_DIR_FIG = "02_performance/figures"
 OUT_DIR_TBL = "02_performance/tables"
 OUT_DIR_CACHE = "02_performance/cache"
 
-STRESS_TEST = "/home/adkern/pg_gpu/debug/stress_test_ag1000g.py"
+# The stress test ships in the pg_gpu checkout that this interpreter
+# imports, so the benchmark always times the pg_gpu version under test.
+PG_GPU_ROOT = os.path.dirname(os.path.dirname(
+    importlib.util.find_spec("pg_gpu").origin))
+STRESS_TEST = os.path.join(PG_GPU_ROOT, "debug", "stress_test_ag1000g.py")
+STRESS_CACHE = f"{OUT_DIR_CACHE}/stress_test_3R_results.txt"
 
 # LD subset benchmark configuration
-ZARR_PATH = "/sietch_colab/data_share/Ag1000G/Ag3.0/vcf/AgamP3.phased.zarr"
+ZARR_PATH = "/sietch_colab/data_share/Ag1000G/Ag3.0/vcf/phased_vcf/AgamP3.phased.zarr"
 CHROM = "3R"
 N_LD_SNPS = 10_000
 N_DIP_PER_POP = 100  # mirrors stress_test_ag1000g.py
@@ -182,32 +188,30 @@ def make_walltime_figure(df, outpath):
 
 
 def main():
-    # Check for cached results
-    cached = "/home/adkern/pg_gpu/debug/stress_test_3R_results.txt"
+    os.makedirs(OUT_DIR_CACHE, exist_ok=True)
     try:
-        with open(cached) as f:
+        with open(STRESS_CACHE) as f:
             text = f.read()
-        print(f"Using cached results from {cached}")
+        print(f"Using cached results from {STRESS_CACHE}")
     except FileNotFoundError:
-        print("Running stress test (this takes a few hours on full Ag1000G 3R)...")
+        print(f"Running {STRESS_TEST} (about 30 min on full Ag1000G 3R)...")
         result = subprocess.run(
-            ["pixi", "run", "python", STRESS_TEST],
-            capture_output=True, text=True, cwd="/home/adkern/pg_gpu")
+            [sys.executable, STRESS_TEST],
+            capture_output=True, text=True, cwd=PG_GPU_ROOT)
         text = result.stdout
         if result.returncode != 0:
             print(f"Warning: stress test exited with code {result.returncode}")
             print(result.stderr[-500:] if result.stderr else "")
         else:
-            with open(cached, 'w') as f:
+            with open(STRESS_CACHE, 'w') as f:
                 f.write(text)
-            print(f"Stress test output cached at {cached}")
+            print(f"Stress test output cached at {STRESS_CACHE}")
 
     df = parse_results(text)
 
     # LD subset benchmark (cached separately; pre-existing stress test
     # doesn't include all-pairwise LD because the full 3R x 2940-hap
     # matrix is intractable for scikit-allel).
-    os.makedirs(OUT_DIR_CACHE, exist_ok=True)
     if os.path.exists(LD_CACHE):
         ld_df = pd.read_csv(LD_CACHE)
         print(f"\nUsing cached LD bench from {LD_CACHE}")

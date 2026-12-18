@@ -18,6 +18,22 @@ that the manuscript consumes directly.
 
 ## Requirements
 
+The paper's results come from `pg_gpu` v0.2.0
+([PyPI](https://pypi.org/project/pg_gpu/0.2.0/),
+[doi:10.5281/zenodo.25399868](https://doi.org/10.5281/zenodo.25399868)).
+The Makefile runs every script in the pixi environment of a `pg_gpu`
+checkout at that tag (`PIXI_MANIFEST`, by default
+`/home/adkern/pg_gpu-v0.2.0/pixi.toml`):
+
+```bash
+git -C /path/to/pg_gpu worktree add --detach /path/to/pg_gpu-v0.2.0 v0.2.0
+make clean-caches all PIXI_MANIFEST=/path/to/pg_gpu-v0.2.0/pixi.toml CUDA=0
+```
+
+`make all` writes `provenance.json` (pg_gpu version and commit, CuPy,
+CUDA, driver and GPU), and `make clean-caches` deletes cached pg_gpu
+results so that a run against a new `pg_gpu` recomputes them.
+
 Scripts depend on the [`pg_gpu`](https://github.com/kr-colab/pg_gpu)
 package and run inside its pixi environment with a CUDA-capable GPU
 visible (3× A100 80 GB on the development machine; one GPU is enough

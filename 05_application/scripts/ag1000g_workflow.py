@@ -32,7 +32,7 @@ from pg_gpu.accessible import AccessibleMask
 OUT_DIR_FIG = "05_application/figures"
 OUT_DIR_TBL = "05_application/tables"
 
-ZARR_PATH = "/sietch_colab/data_share/Ag1000G/Ag3.0/vcf/AgamP3.phased.zarr"
+ZARR_PATH = "/sietch_colab/data_share/Ag1000G/Ag3.0/vcf/phased_vcf/AgamP3.phased.zarr"
 # Canonical accessibility bitmask (boolean ndarray, 1-based offset).
 # The sibling singer-test/*.mask.bed files are the inaccessible complement of
 # this array and have inverted polarity -- do not use them as accessibility input.

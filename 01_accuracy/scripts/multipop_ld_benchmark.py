@@ -128,12 +128,12 @@ def run_pg_gpu(vcf_path, pop_path, pops):
     # Warmup
     _ = compute_ld_statistics(
         pops=pops, bp_bins=BP_BINS, report=False,
-        haplotype_matrix=hm, ac_filter=False)
+        haplotype_matrix=hm, ac_filter=False, use_genotypes=False)
 
     t0 = time.time()
     gpu_stats = compute_ld_statistics(
         pops=pops, bp_bins=BP_BINS, report=False,
-        haplotype_matrix=hm, ac_filter=False)
+        haplotype_matrix=hm, ac_filter=False, use_genotypes=False)
     elapsed = time.time() - t0
 
     print(f"  pg_gpu: computed in {elapsed:.3f}s")

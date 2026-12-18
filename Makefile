@@ -15,15 +15,19 @@
 #   make <section>/<name>  one script, e.g. `make 05_application/ag1000g_lostruct`
 #   make 06_full           include the multi-hour stdpopsim regenerate of chr15
 #   make estimates         per-section runtime estimates
+#   make provenance        record pg_gpu, CUDA and GPU versions in provenance.json
+#   make clean-caches      delete cached pg_gpu results so the next run recomputes them
 #
 # Knobs
 # -----
 #   CUDA=N                 GPU index for pg_gpu (default 0)
-#   PIXI_MANIFEST=path     pg_gpu's pixi.toml (default /home/adkern/pg_gpu/pixi.toml)
+#   PIXI_MANIFEST=path     pg_gpu's pixi.toml (default: the v0.2.0 worktree,
+#                          /home/adkern/pg_gpu-v0.2.0/pixi.toml, so a run uses the
+#                          released pg_gpu whatever branch ~/pg_gpu has checked out)
 
 SHELL := /bin/bash
 CUDA ?= 0
-PIXI_MANIFEST ?= /home/adkern/pg_gpu/pixi.toml
+PIXI_MANIFEST ?= /home/adkern/pg_gpu-v0.2.0/pixi.toml
 
 PIXI_PY = CUDA_VISIBLE_DEVICES=$(CUDA) pixi run --manifest-path $(PIXI_MANIFEST) python
 # moments_integration_demo needs the moments feature: msprime + demes +
@@ -54,7 +58,7 @@ endef
 # directories, and the per-script targets use slashes; both would
 # otherwise be treated as file targets and skipped if the path
 # exists).
-.PHONY: help all estimates \
+.PHONY: help all estimates provenance clean-caches \
         01_accuracy 01_accuracy/accuracy_vs_allel \
                     01_accuracy/accuracy_vs_plink \
                     01_accuracy/missing_data_bias \
@@ -89,13 +93,15 @@ help:
 	@echo "  make <section>/<name>  e.g. make 05_application/ag1000g_lostruct"
 	@echo "  make 06_full           include the multi-hour stdpopsim simulate"
 	@echo "  make estimates         show per-section wall estimates"
+	@echo "  make provenance        write provenance.json (pg_gpu, CUDA, GPU)"
+	@echo "  make clean-caches      delete cached pg_gpu results"
 	@echo ""
 	@echo "Knobs:  CUDA=N (default 0)  PIXI_MANIFEST=path"
 
 estimates:
 	@echo "Per-section estimates (caches missing, data on disk):"
 	@echo "  01_accuracy                ~15-20 min"
-	@echo "  02_performance             ~45-60 min  (~30 min for stress_test_3R if /home/adkern/pg_gpu/debug/stress_test_3R_results.txt is absent)"
+	@echo "  02_performance             ~45-60 min  (~30 min more if 02_performance/cache/stress_test_3R_results.txt is absent)"
 	@echo "  03_scaling                 ~15-25 min"
 	@echo "  05_application             ~10-20 min"
 	@echo "  06_simulated_genome_scan   ~16 min   (assumes chr15.vcz on disk)"
@@ -103,8 +109,28 @@ estimates:
 	@echo ""
 	@echo "  06_full adds ~3-4 h to regenerate chr15 from stdpopsim."
 
-all: 01_accuracy 02_performance 03_scaling 05_application 06_simulated_genome_scan
+all: provenance 01_accuracy 02_performance 03_scaling 05_application 06_simulated_genome_scan
 	@echo "All sections completed."
+
+# Each full run records what made its results. It uses the same pixi
+# env and GPU as the scripts.
+provenance:
+	$(PIXI_PY) provenance.py
+
+# Caches that hold pg_gpu results. A script that finds one skips the
+# pg_gpu computation, so a run against a new pg_gpu must delete them
+# first. The multipop_ld_benchmark cache holds only moments output and
+# is kept; the 06 .npy files are rewritten by every genome_scan_ooa run.
+PG_GPU_CACHES = \
+	02_performance/cache/stress_test_3R_results.txt \
+	02_performance/cache/ld_bench_3R.csv \
+	03_scaling/tables/scaling_samples.csv \
+	03_scaling/tables/scaling_variants.csv \
+	01_accuracy/tables/four_pop_ld_demo_data/ld_stats_cache.pkl \
+	01_accuracy/tables/moments_ld_decay_comparison_data/ld_stats_cache.pkl
+
+clean-caches:
+	rm -f $(PG_GPU_CACHES)
 
 # -----------------------------------------------------------------------
 # 01_accuracy -- pg_gpu numerical agreement with scikit-allel, PLINK,
@@ -159,8 +185,9 @@ all: 01_accuracy 02_performance 03_scaling 05_application 06_simulated_genome_sc
 
 # -----------------------------------------------------------------------
 # 02_performance -- wall-clock benchmarks on the full Ag1000G 3R arm
-# benchmark_3R reads /home/adkern/pg_gpu/debug/stress_test_3R_results.txt
-# as a ~30 min cache; if missing, the script regenerates it inline.
+# benchmark_3R reads 02_performance/cache/stress_test_3R_results.txt
+# as a ~30 min cache; if missing, the script reruns the stress test from
+# the pg_gpu checkout under test.
 # -----------------------------------------------------------------------
 
 02_performance: 02_performance/benchmark_3R 02_performance/benchmark_simulated

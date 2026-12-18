@@ -13,7 +13,7 @@ import pandas as pd
 import zarr
 
 META_PATH = "/sietch_colab/data_share/Ag1000G/Ag3.0/args_trees/gamb.meta.tsinfer.csv"
-ZARR_PATH = "/sietch_colab/data_share/Ag1000G/Ag3.0/vcf/AgamP3.phased.zarr"
+ZARR_PATH = "/sietch_colab/data_share/Ag1000G/Ag3.0/vcf/phased_vcf/AgamP3.phased.zarr"
 OUT_PATH = "05_application/tables/population_assignments.json"
 
 WEST = ['Burkina Faso', 'Mali', 'Guinea', 'Ghana', 'Guinea-Bissau', 'Gambia']

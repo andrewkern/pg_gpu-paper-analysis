@@ -36,6 +36,7 @@ Usage:
 import os
 import time
 import pickle
+from functools import partial
 import numpy as np
 import matplotlib
 matplotlib.use("Agg")
@@ -230,7 +231,8 @@ def main():
 
         # Step 2: Parse LD statistics with pg_gpu
         print(f"\nParsing LD statistics ({len(R_BINS)-1} recombination bins) ...")
-        ld_stats_gpu, t_gpu = parse_ld_replicates(compute_ld_statistics, "pg_gpu")
+        ld_stats_gpu, t_gpu = parse_ld_replicates(
+            partial(compute_ld_statistics, use_genotypes=False), "pg_gpu")
 
         ld_stats_moments = None
         t_moments = None
