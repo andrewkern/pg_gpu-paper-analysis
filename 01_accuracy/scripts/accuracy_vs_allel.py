@@ -40,13 +40,10 @@ def load():
     hm = HaplotypeMatrix.from_zarr(ZARR_PATH, region=REGION)
     n_s = hm.num_haplotypes // 2
 
-    # Correct diploid-to-haplotype mapping for unphased zarr layout
+    # from_zarr stores diploid i as haplotype rows 2i and 2i + 1, the same
+    # pairing scikit-allel's GenotypeArray.to_haplotypes() uses.
     def dip_to_hap(dip_indices):
-        hap = []
-        for i in dip_indices:
-            hap.append(i)
-            hap.append(i + n_s)
-        return hap
+        return [2 * i + k for i in dip_indices for k in (0, 1)]
 
     hm.sample_sets = {
         "pop1": dip_to_hap(range(0, N_DIP)),
@@ -68,9 +65,13 @@ def load():
 def main():
     hm, gt, positions, n_samples = load()
 
-    # Filter to biallelic sites so pg_gpu and allel operate on identical data
+    # One site set for both libraries: sites whose two present alleles are
+    # coded 0 and 1. pg_gpu's restrict_to_biallelic would also keep a site
+    # with two present alleles coded otherwise (e.g. 0 and 2), which
+    # scikit-allel's two-column allele counts cannot represent.
     print("Filtering to biallelic sites...", flush=True)
-    hm = hm.restrict_to_biallelic().restrict_to_segregating()
+    is_bi = allel.GenotypeArray(gt).count_alleles().is_biallelic_01()
+    hm = hm.filter(variants=is_bi, drop_all_missing=False)
     hm.transfer_to_gpu()
     cp.cuda.Stream.null.synchronize()
     print(f"  {hm.num_variants:,} biallelic variants")
@@ -81,14 +82,13 @@ def main():
     # Build allel objects from the same biallelic sites
     print("Building allel objects...", flush=True)
     g_full = allel.GenotypeArray(gt)
-    ac_full = g_full.count_alleles()
-    is_bi = ac_full.is_biallelic_01()
     g = g_full.compress(is_bi, axis=0)
     positions = positions[is_bi]
+    assert np.array_equal(cp.asnumpy(cp.asarray(hm.positions)), positions)
     pos_allel = allel.SortedIndex(positions)
     ac1 = g.count_alleles(subpop=pop1_dip)
     ac2 = g.count_alleles(subpop=pop2_dip)
-    del g_full, ac_full
+    del g_full
 
     # Haplotype subsets for selection scans
     h_allel = g.to_haplotypes()
@@ -98,7 +98,12 @@ def main():
     h1_allel = h_allel.subset(sel1=pop1_hap)
     del h_allel
 
-    span = positions[-1] - positions[0]
+    # Per-base statistics use one denominator on both sides: the bases from
+    # the first to the last variant, inclusive, which scikit-allel's
+    # watterson_theta and sequence_divergence use. pg_gpu's own default
+    # (accessible span rescaled for missing calls) is a different choice,
+    # so it reports raw sums here and is divided by the same count.
+    n_bases = int(positions[-1] - positions[0] + 1)
     rows = []
 
     def add_scalar(name, pg_val, al_val):
@@ -132,10 +137,10 @@ def main():
     # --- Diversity ---
     print("\nDiversity:", flush=True)
     add_scalar("pi",
-               diversity.pi(hm, population="pop1"),
-               np.nansum(allel.mean_pairwise_difference(ac1)) / span)
+               diversity.pi(hm, population="pop1", span_normalize=False) / n_bases,
+               np.nansum(allel.mean_pairwise_difference(ac1)) / n_bases)
     add_scalar("theta_w",
-               diversity.theta_w(hm, population="pop1"),
+               diversity.theta_w(hm, population="pop1", span_normalize=False) / n_bases,
                allel.watterson_theta(pos_allel, ac1))
     add_scalar("tajimas_d",
                diversity.tajimas_d(hm, population="pop1"),
@@ -154,7 +159,7 @@ def main():
                np.nansum(a) / np.nansum(a + b + c))
 
     add_scalar("dxy",
-               divergence.dxy(hm, "pop1", "pop2"),
+               divergence.dxy(hm, "pop1", "pop2", span_normalize=False) / n_bases,
                allel.sequence_divergence(positions, ac1, ac2,
                                          start=int(positions[0]),
                                          stop=int(positions[-1])))
@@ -163,11 +168,18 @@ def main():
     print("\nSFS:", flush=True)
     pg_sfs = sfs.sfs(hm, population="pop1").astype(float)
     al_sfs = allel.sfs(ac1[:, 1]).astype(float)
-    add_array("sfs", pg_sfs, al_sfs)
+    # pg_gpu leaves the fixed classes (count 0 and n) empty; scikit-allel
+    # counts sites that vary elsewhere but not in pop1 there. Compare the
+    # segregating classes.
+    add_array("sfs", pg_sfs[1:-1], al_sfs[1:-1])
 
-    pg_jsfs = sfs.joint_sfs(hm, pop1="pop1", pop2="pop2").flatten().astype(float)
-    al_jsfs = allel.joint_sfs(ac1[:, 1], ac2[:, 1]).flatten().astype(float)
-    add_array("joint_sfs", pg_jsfs, al_jsfs)
+    # The same rule in two dimensions: the corners where both populations
+    # are fixed are left out.
+    pg_jsfs = sfs.joint_sfs(hm, pop1="pop1", pop2="pop2").astype(float)
+    al_jsfs = allel.joint_sfs(ac1[:, 1], ac2[:, 1]).astype(float)
+    corner = np.zeros(pg_jsfs.shape, dtype=bool)
+    corner[0, 0] = corner[-1, -1] = True
+    add_array("joint_sfs", pg_jsfs[~corner], al_jsfs[~corner])
 
     # --- Admixture (already biallelic) ---
     print("\nAdmixture:", flush=True)
@@ -179,27 +191,34 @@ def main():
 
     # --- Selection ---
     print("\nSelection:", flush=True)
-    pg_h = selection.garud_h(hm, population="pop1")
-    al_h = allel.garud_h(h1_allel)
+    # Sites with a call for every pop1 haplotype. scikit-allel treats a
+    # missing call as one more allele, while pg_gpu infers it by EM from the
+    # complete haplotypes; on complete sites the two definitions agree.
+    complete = cp.asnumpy(cp.asarray((hm.haplotypes[hm.sample_sets["pop1"]] >= 0).all(axis=0)))
+    pg_h = selection.garud_h(hm, population="pop1", missing_data="exclude")
+    al_h = allel.garud_h(h1_allel.compress(complete, axis=0))
     add_scalar("garud_h1", pg_h[0], al_h[0])
     add_scalar("garud_h12", pg_h[1], al_h[1])
 
     # --- Windowed (population-subsetted for fair comparison) ---
     print("\nWindowed:", flush=True)
-    ws, we = int(positions[0]), int(positions[-1])
     pg_w = windowed_analysis(hm, window_size=50_000,
                              statistics=["pi", "theta_w", "tajimas_d"],
-                             populations=["pop1"])
-    al_pi = allel.windowed_diversity(pos_allel, ac1, size=50_000, start=ws, stop=we)[0]
-    al_tw = allel.windowed_watterson_theta(pos_allel, ac1, size=50_000, start=ws, stop=we)[0]
-    add_array("windowed_pi", pg_w["pi"].values, al_pi)
-    add_array("windowed_theta_w", pg_w["theta_w"].values, al_tw)
+                             populations=["pop1"], span_normalize=False)
+    # scikit-allel gets pg_gpu's own windows, so both compute the same
+    # windows whatever grid each library would lay by itself. pg_gpu's are
+    # half-open [start, end); scikit-allel's are inclusive [start, stop].
+    windows = np.column_stack([pg_w["start"].to_numpy(), pg_w["end"].to_numpy() - 1])
+    al_pi, _, al_nb, _ = allel.windowed_diversity(pos_allel, ac1, windows=windows)
+    al_tw = allel.windowed_watterson_theta(pos_allel, ac1, windows=windows)[0]
+    add_array("windowed_pi", pg_w["pi"].values / al_nb, al_pi)
+    add_array("windowed_theta_w", pg_w["theta_w"].values / al_nb, al_tw)
 
     pg_fst = windowed_analysis(hm, window_size=50_000,
                                statistics=["fst", "dxy"],
                                populations=["pop1", "pop2"])
-    al_fst = allel.windowed_hudson_fst(pos_allel, ac1, ac2,
-                                        size=50_000, start=ws, stop=we)[0]
+    assert (pg_fst["start"].to_numpy() == pg_w["start"].to_numpy()).all()
+    al_fst = allel.windowed_hudson_fst(pos_allel, ac1, ac2, windows=windows)[0]
     add_array("windowed_fst", pg_fst["fst"].values, al_fst)
 
     # --- Save ---
