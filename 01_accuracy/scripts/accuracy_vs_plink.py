@@ -25,7 +25,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import seaborn as sns
 
-from pg_gpu import HaplotypeMatrix, diversity, divergence, decomposition
+from pg_gpu import GenotypeMatrix, HaplotypeMatrix, diversity, divergence, decomposition
 
 OUT_DIR_FIG = "01_accuracy/figures"
 OUT_DIR_TBL = "01_accuracy/tables"
@@ -59,7 +59,7 @@ def simulate():
 def export_plink(ts, tmpdir):
     """Export tree sequence to PLINK bed/bim/fam format."""
     hm = HaplotypeMatrix.from_ts(ts)
-    hm = hm.apply_biallelic_filter()
+    hm = hm.restrict_to_biallelic().restrict_to_segregating()
     hap = hm.haplotypes  # (n_hap, n_var)
     n_hap, n_var = hap.shape
     n_ind = n_hap // 2
@@ -222,10 +222,10 @@ def main():
         # --- PCA ---
         print("\nPCA:", flush=True)
         n_pc = 10
-        # pg_gpu PCA returns per-haplotype coords; average pairs for per-individual
-        pg_hap_coords, pg_var = decomposition.pca(hm, n_components=n_pc,
-                                                    scaler='patterson')
-        pg_coords = (pg_hap_coords[0::2] + pg_hap_coords[1::2]) / 2.0
+        # pca_dosage standardizes each site's diploid dosage by its binomial
+        # variance, as PLINK and scikit-allel's 'patterson' scaler do.
+        gm = GenotypeMatrix.from_haplotype_matrix(hm)
+        pg_coords, _ = decomposition.pca_dosage(gm, n_components=n_pc)
         plink_coords, plink_vals = run_plink_pca(prefix, tmpdir, n_pc)
 
         if plink_coords is not None:

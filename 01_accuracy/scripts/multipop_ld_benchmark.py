@@ -120,20 +120,20 @@ def run_pg_gpu(vcf_path, pop_path, pops):
     """Run pg_gpu LD computation (VCF pre-loaded, only GPU time measured)."""
     from pg_gpu.haplotype_matrix import HaplotypeMatrix
 
-    hm = HaplotypeMatrix.from_vcf(vcf_path)
+    hm = HaplotypeMatrix.from_vcf(vcf_path, phased=True)
     hm.load_pop_file(pop_path, pops=pops)
-    hm = hm.apply_biallelic_filter()
+    hm = hm.restrict_to_biallelic().restrict_to_segregating()
     hm.transfer_to_gpu()
 
     # Warmup
     _ = compute_ld_statistics(
         pops=pops, bp_bins=BP_BINS, report=False,
-        haplotype_matrix=hm, ac_filter=False, use_genotypes=False)
+        haplotype_matrix=hm, use_genotypes=False)
 
     t0 = time.time()
     gpu_stats = compute_ld_statistics(
         pops=pops, bp_bins=BP_BINS, report=False,
-        haplotype_matrix=hm, ac_filter=False, use_genotypes=False)
+        haplotype_matrix=hm, use_genotypes=False)
     elapsed = time.time() - t0
 
     print(f"  pg_gpu: computed in {elapsed:.3f}s")

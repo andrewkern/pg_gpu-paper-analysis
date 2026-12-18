@@ -56,7 +56,7 @@ def bench_pairwise_ld():
     import zarr
     import allel
     import cupy as cp
-    from pg_gpu import HaplotypeMatrix
+    from pg_gpu import GenotypeMatrix
     from pg_gpu.ld_statistics import rogers_huff_r
 
     print(f"Loading first {N_LD_SNPS:,} SNPs of {CHROM} for LD bench...",
@@ -76,20 +76,19 @@ def bench_pairwise_ld():
     print(f"  {haplotypes.shape[0]} haplotypes x {haplotypes.shape[1]:,} "
           f"variants ({time.time()-t0:.0f}s)", flush=True)
 
-    hm = HaplotypeMatrix(haplotypes, positions,
-                          int(positions[0]), int(positions[-1]))
-    hm.transfer_to_gpu()
-
-    # scikit-allel format: (n_var, n_dip) int8 dosages in {0,1,2}
+    # scikit-allel format: (n_var, n_dip) int8 dosages in {0,1,2}. Rogers-Huff
+    # r is a diploid dosage statistic, so pg_gpu gets the same dosages.
     gn = (haplotypes[0::2] + haplotypes[1::2]).T.astype(np.int8)
+    gm = GenotypeMatrix(gn.T, positions, int(positions[0]), int(positions[-1]))
+    gm.transfer_to_gpu()
 
     print("Timing pg_gpu rogers_huff_r (1 warmup + 3 timed)...", flush=True)
-    rogers_huff_r(hm); cp.cuda.Stream.null.synchronize()
+    rogers_huff_r(gm); cp.cuda.Stream.null.synchronize()
     t_pg = []
     for _ in range(3):
         cp.cuda.Stream.null.synchronize()
         t = time.perf_counter()
-        rogers_huff_r(hm)
+        rogers_huff_r(gm)
         cp.cuda.Stream.null.synchronize()
         t_pg.append(time.perf_counter() - t)
     t_pg_med = float(np.median(t_pg))

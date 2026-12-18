@@ -383,11 +383,12 @@ def run_ld_decay(stream, populations, bp_bins, *,
             chrom_start=int(left), chrom_end=right - 1,
             sample_sets={afr: list(range(n_afr)),
                           eur: list(range(n_afr, n_afr + len(eur_idx)))},
+            phased=True,
         )
 
         # 1) Moments-LD raw sums (DD, Dz, pi2) for AFR, EUR, AFR-EUR.
         result = eager_filt.compute_ld_statistics_gpu_two_pops(
-            bp_bins, pop1=afr, pop2=eur, ac_filter=False, raw=True,
+            bp_bins, pop1=afr, pop2=eur, raw=True,
         )
         for i, key in enumerate(zip(bins[:-1], bins[1:])):
             stats = result[(float(key[0]), float(key[1]))]

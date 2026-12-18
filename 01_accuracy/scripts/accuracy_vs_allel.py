@@ -70,7 +70,7 @@ def main():
 
     # Filter to biallelic sites so pg_gpu and allel operate on identical data
     print("Filtering to biallelic sites...", flush=True)
-    hm = hm.apply_biallelic_filter()
+    hm = hm.restrict_to_biallelic().restrict_to_segregating()
     hm.transfer_to_gpu()
     cp.cuda.Stream.null.synchronize()
     print(f"  {hm.num_variants:,} biallelic variants")

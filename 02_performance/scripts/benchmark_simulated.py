@@ -24,7 +24,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import seaborn as sns
 
-from pg_gpu import HaplotypeMatrix, diversity, divergence, decomposition, sfs
+from pg_gpu import GenotypeMatrix, HaplotypeMatrix, diversity, divergence, decomposition, sfs
 
 OUT_DIR_FIG = "02_performance/figures"
 OUT_DIR_TBL = "02_performance/tables"
@@ -112,7 +112,7 @@ def bench(fn, n_warmup=1, n_iter=3, sync_gpu=False):
 def main():
     ts = simulate()
     hm = HaplotypeMatrix.from_ts(ts)
-    hm = hm.apply_biallelic_filter()
+    hm = hm.restrict_to_biallelic().restrict_to_segregating()
     n_hap = hm.num_haplotypes
     n_half = n_hap // 2
     hm.sample_sets = {
@@ -130,8 +130,11 @@ def main():
     pop1_dip = list(range(N_DIP))
     pop2_dip = list(range(N_DIP, 2 * N_DIP))
 
-    # Transfer pg_gpu to GPU
+    # Transfer pg_gpu to GPU. The diploid GenotypeMatrix for pca_dosage is
+    # built here, outside the timed calls, as g is for scikit-allel.
     hm.transfer_to_gpu()
+    gm = GenotypeMatrix.from_haplotype_matrix(hm)
+    gm.transfer_to_gpu()
     cp.cuda.Stream.null.synchronize()
 
     # Export for PLINK
@@ -221,7 +224,7 @@ def main():
                      "--out", os.path.join(tmpdir, "pca_bench"),
                      "--allow-extra-chr"]
     add("pca (10 PCs)",
-        lambda: decomposition.pca(hm, n_components=10, scaler='patterson'),
+        lambda: decomposition.pca_dosage(gm, n_components=10),
         lambda: allel.pca(g.to_n_alt(), n_components=10, scaler='patterson'),
         plink_cmd=pca_plink_cmd)
 
