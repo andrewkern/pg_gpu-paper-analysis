@@ -137,6 +137,9 @@ def main():
                      "match": match, "correlation": corr, "n_compared": n})
         print(f"  {name:<30s} corr={corr:.6f}  med_rel_err={rel_err:.2e}  n={n}  {match}")
 
+    # Sites with a call for every pop1 haplotype.
+    complete = cp.asnumpy(cp.asarray((hm.haplotypes[hm.sample_sets["pop1"]] >= 0).all(axis=0)))
+
     # --- Diversity ---
     print("\nDiversity:", flush=True)
     add_scalar("pi",
@@ -148,6 +151,21 @@ def main():
     add_scalar("tajimas_d",
                diversity.tajimas_d(hm, population="pop1"),
                allel.tajima_d(ac1))
+
+    # theta_W and Tajima's D differ above only through missing data: pg_gpu
+    # uses each site's own number of called haplotypes in the harmonic sums,
+    # and scikit-allel does not. On complete sites the two definitions agree.
+    hm_c = hm.filter(variants=complete, drop_all_missing=False)
+    hm_c.sample_sets = {"pop1": hm.sample_sets["pop1"]}
+    ac1_c = ac1.compress(complete, axis=0)
+    pos_c = positions[complete]
+    n_bases_c = int(pos_c[-1] - pos_c[0] + 1)
+    add_scalar("theta_w (complete sites)",
+               diversity.theta_w(hm_c, population="pop1", span_normalize=False) / n_bases_c,
+               allel.watterson_theta(allel.SortedIndex(pos_c), ac1_c))
+    add_scalar("tajimas_d (complete sites)",
+               diversity.tajimas_d(hm_c, population="pop1"),
+               allel.tajima_d(ac1_c))
 
     # --- Divergence ---
     print("\nDivergence:", flush=True)
@@ -194,10 +212,9 @@ def main():
 
     # --- Selection ---
     print("\nSelection:", flush=True)
-    # Sites with a call for every pop1 haplotype. scikit-allel treats a
-    # missing call as one more allele, while pg_gpu infers it by EM from the
-    # complete haplotypes; on complete sites the two definitions agree.
-    complete = cp.asnumpy(cp.asarray((hm.haplotypes[hm.sample_sets["pop1"]] >= 0).all(axis=0)))
+    # Garud's H on the complete sites: scikit-allel treats a missing call as
+    # one more allele, while pg_gpu infers it by EM from the complete
+    # haplotypes; on complete sites the two definitions agree.
     pg_h = selection.garud_h(hm, population="pop1", missing_data="exclude")
     al_h = allel.garud_h(h1_allel.compress(complete, axis=0))
     add_scalar("garud_h1", pg_h[0], al_h[0])
