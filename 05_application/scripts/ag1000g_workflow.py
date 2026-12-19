@@ -3,35 +3,44 @@
 End-to-end pg_gpu workflow on Ag1000G Phase 3 chromosome 3R.
 
 Demonstrates the full catalog of windowed statistics on real data
-with missing genotypes. Loads unphased data, assigns populations,
-computes diversity, divergence, selection, LD, and SFS statistics
-in windows, then produces a multi-panel genome scan figure.
+with missing genotypes. Loads the phased store, assigns populations,
+computes diversity, divergence, selection, and SFS statistics in
+windows, times each step, then draws the multi-panel genome scan
+(Figure 2 of the paper).
 
 Produces:
   - tables/ag1000g_workflow_timing.csv
+  - tables/ag1000g_genome_scan_data.npz   the values the figure plots
   - figures/ag1000g_genome_scan.pdf
+  - figures/ag1000g_genome_scan.png
+
+Modes:
+  (default)       time every step, write the timing table, and draw.
+  --figure-only   compute the statistics and draw, but keep the committed
+                  timing table, so the figure's timing panel shows timings
+                  from a run on a quiet host.
+  --replot        draw from tables/ag1000g_genome_scan_data.npz and the
+                  timing table, with no GPU work.
 """
 
+import argparse
+import json
 import os
 import time
+
 import numpy as np
 import pandas as pd
-import cupy as cp
-import zarr
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpec
+from scipy.ndimage import uniform_filter1d
 import seaborn as sns
-
-from pg_gpu import (
-    HaplotypeMatrix, diversity, divergence, selection, sfs,
-    windowed_analysis, ld_statistics, distance_stats,
-)
-from pg_gpu.accessible import AccessibleMask
 
 OUT_DIR_FIG = "05_application/figures"
 OUT_DIR_TBL = "05_application/tables"
+TIMING_CSV = f"{OUT_DIR_TBL}/ag1000g_workflow_timing.csv"
+PLOT_DATA = f"{OUT_DIR_TBL}/ag1000g_genome_scan_data.npz"
 
 # Ag1000G Ag3.0 data root; AG1000G_ROOT points elsewhere on another host.
 AG3 = os.environ.get("AG1000G_ROOT", "/sietch_colab/data_share/Ag1000G/Ag3.0")
@@ -44,10 +53,21 @@ CHROM = "3R"
 N_DIP_PER_POP = 100
 WINDOW_SIZE = 100_000
 STEP_SIZE = 10_000
+# Garud's H on its own grid of SNP-count windows, as in Miles et al. 2017.
+H12_WINDOW_SNPS = 1000
+H12_STEP_SNPS = 200
+
+# Gste cluster (glutathione S-transferase epsilon), 3R:28.48-28.60 Mb.
+GSTE_START_MB = 28.48
+GSTE_END_MB = 28.60
 
 
 def load_data():
     """Load full chromosome arm from Ag1000G."""
+    from pg_gpu import HaplotypeMatrix
+    from pg_gpu.accessible import AccessibleMask
+    import zarr
+
     print(f"Loading {CHROM} from Ag1000G...", flush=True)
     t0 = time.time()
 
@@ -70,7 +90,6 @@ def load_data():
         phased=True)
 
     # Load biologically meaningful population assignments
-    import json
     pop_path = "05_application/tables/population_assignments.json"
     with open(pop_path) as f:
         pops = json.load(f)
@@ -92,6 +111,7 @@ def load_data():
 
 def timed(name, fn, timings):
     """Run fn, record timing, return result."""
+    import cupy as cp
     cp.cuda.Stream.null.synchronize()
     t0 = time.perf_counter()
     result = fn()
@@ -102,8 +122,11 @@ def timed(name, fn, timings):
     return result
 
 
-def main():
-    hm, t_load = load_data()
+def compute(hm, t_load):
+    """Time every step of the workflow; return the plot data and timings."""
+    import cupy as cp
+    from pg_gpu import diversity, divergence, selection, sfs, windowed_analysis
+
     timings = [{"step": "load_data", "time_s": t_load}]
 
     # Transfer to GPU
@@ -147,44 +170,36 @@ def main():
         timings)
 
     # --- Garud's H ---
-    df_garud = timed("garud_h (h1, h12, h123, h2h1)",
+    timed("garud_h (h1, h12, h123, h2h1)",
         lambda: windowed_analysis(hm, window_size=WINDOW_SIZE, step_size=STEP_SIZE,
             statistics=['garud_h1', 'garud_h12', 'garud_h123', 'garud_h2h1'],
             populations=['west_africa']),
         timings)
 
-    # --- nSL (per-population subset to avoid OOM at full-arm scale) ---
-    hm_pop1 = hm.get_population_matrix("west_africa") if hasattr(hm, 'get_population_matrix') else None
-    if hm_pop1 is None:
-        from pg_gpu._utils import get_population_matrix
-        hm_pop1 = get_population_matrix(hm, "west_africa")
+    # --- nSL ---
     try:
-        df_nsl = timed("mean_nsl",
+        timed("mean_nsl",
             lambda: windowed_analysis(hm, window_size=WINDOW_SIZE, step_size=STEP_SIZE,
                 statistics=['mean_nsl'],
                 populations=['west_africa']),
             timings)
     except cp.cuda.memory.OutOfMemoryError:
         print("  mean_nsl: OOM at full-arm scale, skipping", flush=True)
-        df_nsl = None
 
     # --- Scalar statistics ---
     print("\nScalar statistics:", flush=True)
-    scalar = {}
-    scalar['pi_pop1'] = timed("pi(pop1)",
-        lambda: diversity.pi(hm, population="west_africa"), timings)
-    scalar['pi_pop2'] = timed("pi(pop2)",
-        lambda: diversity.pi(hm, population="east_africa"), timings)
-    scalar['tajd_pop1'] = timed("tajimas_d(pop1)",
-        lambda: diversity.tajimas_d(hm, population="west_africa"), timings)
-    scalar['fst'] = timed("fst_hudson(pop1, pop2)",
-        lambda: divergence.fst_hudson(hm, "west_africa", "east_africa"), timings)
-    scalar['dxy'] = timed("dxy(pop1, pop2)",
-        lambda: divergence.dxy(hm, "west_africa", "east_africa"), timings)
+    timed("pi(pop1)", lambda: diversity.pi(hm, population="west_africa"), timings)
+    timed("pi(pop2)", lambda: diversity.pi(hm, population="east_africa"), timings)
+    timed("tajimas_d(pop1)",
+          lambda: diversity.tajimas_d(hm, population="west_africa"), timings)
+    timed("fst_hudson(pop1, pop2)",
+          lambda: divergence.fst_hudson(hm, "west_africa", "east_africa"), timings)
+    timed("dxy(pop1, pop2)",
+          lambda: divergence.dxy(hm, "west_africa", "east_africa"), timings)
 
     # --- SFS ---
     print("\nSFS:", flush=True)
-    sfs_pop1 = timed("sfs(pop1)",
+    sfs_west = timed("sfs(pop1)",
         lambda: sfs.sfs(hm, population="west_africa"), timings)
     jsfs = timed("joint_sfs(pop1, pop2)",
         lambda: sfs.joint_sfs(hm, pop1="west_africa", pop2="east_africa"), timings)
@@ -195,143 +210,182 @@ def main():
     total_all = sum(t["time_s"] for t in timings)
     timings.append({"step": "TOTAL_COMPUTE", "time_s": total_compute})
     timings.append({"step": "TOTAL_WITH_IO", "time_s": total_all})
-
     print(f"\nTotal compute: {total_compute:.1f}s")
     print(f"Total with I/O: {total_all:.1f}s")
 
-    # Save timings
-    timing_df = pd.DataFrame(timings)
-    timing_df.to_csv(f"{OUT_DIR_TBL}/ag1000g_workflow_timing.csv", index=False)
+    # Plot-only values, outside the timed steps.
+    sfs_east = sfs.sfs(hm, population="east_africa")
+    h1, h12, h123, h2h1 = selection.moving_garud_h(
+        hm, size=H12_WINDOW_SNPS, step=H12_STEP_SNPS, population='west_africa')
+    pos = cp.asnumpy(cp.asarray(hm.positions))
+    starts = np.arange(len(h12)) * H12_STEP_SNPS
+    h12_centers = (pos[starts] + pos[starts + H12_WINDOW_SNPS - 1]) / 2
 
-    # =========================================================================
-    # Figure: multi-panel genome scan
-    # =========================================================================
-    print("\nGenerating figure...", flush=True)
+    def host(a):
+        # Results may live on the GPU; the saved data and the plot need NumPy.
+        return cp.asnumpy(a) if isinstance(a, cp.ndarray) else np.asarray(a)
 
-    # Merge windowed results on position
-    pos_mb = df_div['start'].values / 1e6
+    data = {
+        'n_hap': hm.num_haplotypes, 'n_var': hm.num_variants,
+        'window_start': df_div['start'].to_numpy(),
+        'pi': df_div['pi'].to_numpy(),
+        'theta_w': df_div['theta_w'].to_numpy(),
+        'tajimas_d': df_div['tajimas_d'].to_numpy(),
+        'normalized_fay_wu_h': df_neut['normalized_fay_wu_h'].to_numpy(),
+        'zeng_e': df_neut['zeng_e'].to_numpy(),
+        'fst': df_div2['fst'].to_numpy(),
+        'dxy': df_div2['dxy'].to_numpy(),
+        'h12_center': h12_centers,
+        'h12': host(h12),
+        'sfs_west': host(sfs_west),
+        'sfs_east': host(sfs_east),
+        'jsfs': host(jsfs),
+    }
+    return data, pd.DataFrame(timings)
 
-    sns.set_theme(style="whitegrid", context="paper", font_scale=0.9)
-    fig = plt.figure(figsize=(14, 18))
-    gs = GridSpec(9, 2, figure=fig, hspace=0.4, wspace=0.3,
-                  width_ratios=[3, 1])
 
-    panel_idx = 0
+def make_figure(data, timing_df):
+    """Draw the genome scan: eight scan panels, two SFS, joint SFS, timing."""
+    pos_mb = data['window_start'] / 1e6
+    n_rows = 8
+    sns.set_theme(style="darkgrid", context="paper", font_scale=0.9)
+    fig = plt.figure(figsize=(18, 20))
+    gs = GridSpec(n_rows, 2, figure=fig, hspace=0.35, wspace=0.25,
+                  width_ratios=[3, 1],
+                  left=0.06, right=0.96, top=0.95, bottom=0.04)
 
-    def add_panel(y, label, ylabel, color='#2c3e50', alpha=0.6):
-        nonlocal panel_idx
-        ax = fig.add_subplot(gs[panel_idx, 0])
-        ax.plot(pos_mb, y, color=color, alpha=alpha, linewidth=0.5)
-        ax.set_ylabel(ylabel, fontsize=8)
-        ax.set_title(label, fontsize=9, fontweight='bold', loc='left')
+    smooth = 5  # overlapping windows averaged in the smoothed trace
+    scan_axes = []
+
+    def scan_panel(row, x, y, title, ylabel, color, hline=None):
+        ax = fig.add_subplot(gs[row, 0])
+        ax.plot(x, y, color=color, alpha=0.15, linewidth=0.4)
+        y_smooth = uniform_filter1d(np.where(np.isfinite(y), y, 0.0),
+                                    size=smooth, mode='nearest')
+        ax.plot(x, y_smooth, color=color, alpha=0.9, linewidth=0.8)
+        ax.set_ylabel(ylabel, fontsize=9)
+        ax.set_title(title, fontsize=10, fontweight='bold', loc='left', pad=2)
         ax.tick_params(labelsize=7)
-        if panel_idx < 8:
+        ax.set_xlim(pos_mb[0], pos_mb[-1])
+        if hline is not None:
+            ax.axhline(hline, color='0.5', linewidth=0.5, linestyle='--')
+        if row < n_rows - 1:
             ax.set_xticklabels([])
         else:
-            ax.set_xlabel(f'{CHROM} position (Mb)', fontsize=8)
-        panel_idx += 1
-        return ax
+            ax.set_xlabel(f'{CHROM} position (Mb)', fontsize=9)
+        scan_axes.append(ax)
 
-    # Row 0: pi
-    add_panel(df_div['pi'].values, 'Nucleotide diversity', r'$\pi$',
-              color='#2980b9')
+    scan_panel(0, pos_mb, data['pi'], 'Nucleotide diversity (West Africa)',
+               r'$\pi$', '#2980b9')
+    scan_panel(1, pos_mb, data['theta_w'], "Watterson's theta (West Africa)",
+               r'$\theta_W$', '#27ae60')
+    scan_panel(2, pos_mb, data['tajimas_d'], "Tajima's D (West Africa)", 'D',
+               '#8e44ad', hline=0)
+    scan_panel(3, pos_mb, data['normalized_fay_wu_h'],
+               "Fay & Wu's H* (West Africa)", 'H*', '#d35400', hline=0)
+    scan_panel(4, pos_mb, data['zeng_e'], "Zeng's E (West Africa)", 'E',
+               '#2c3e50', hline=0)
+    scan_panel(5, pos_mb, data['fst'], r'Hudson $F_{ST}$ (West vs East Africa)',
+               r'$F_{ST}$', '#c0392b')
+    scan_panel(6, pos_mb, data['dxy'], r'$d_{XY}$ (West vs East Africa)',
+               r'$d_{XY}$', '#16a085')
+    scan_panel(7, data['h12_center'] / 1e6, data['h12'],
+               f"Garud's H12 (West Africa, {H12_WINDOW_SNPS:,}-SNP windows)",
+               'H12', '#e67e22')
 
-    # Row 1: theta_w
-    add_panel(df_div['theta_w'].values, "Watterson's theta", r'$\theta_W$',
-              color='#27ae60')
+    for ax in scan_axes:
+        ax.axvspan(GSTE_START_MB, GSTE_END_MB, alpha=0.15, color='#e74c3c', zorder=0)
+    scan_axes[0].text((GSTE_START_MB + GSTE_END_MB) / 2, scan_axes[0].get_ylim()[1],
+                      'Gste', ha='center', va='bottom', fontsize=7,
+                      fontstyle='italic', color='#c0392b')
 
-    # Row 2: Tajima's D
-    ax = add_panel(df_div['tajimas_d'].values, "Tajima's D", "D",
-                   color='#8e44ad')
-    ax.axhline(0, color='0.4', linewidth=0.5, linestyle='--')
+    def sfs_panel(rows, counts, title, color):
+        ax = fig.add_subplot(gs[rows, 1])
+        segregating = counts[1:-1]
+        n_show = min(40, len(segregating))
+        ax.bar(range(1, n_show + 1), segregating[:n_show], color=color,
+               edgecolor='none', width=0.8)
+        ax.set_xlabel('Derived allele count', fontsize=7)
+        ax.set_ylabel('Count', fontsize=7)
+        ax.set_title(title, fontsize=9, fontweight='bold', pad=4)
+        ax.tick_params(labelsize=6)
 
-    # Row 3: Fay & Wu's H (normalized)
-    ax = add_panel(df_neut['normalized_fay_wu_h'].values,
-                   "Fay & Wu's H*", "H*", color='#d35400')
-    ax.axhline(0, color='0.4', linewidth=0.5, linestyle='--')
+    sfs_panel(slice(0, 2), data['sfs_west'], 'SFS (West Africa)', '#2980b9')
+    sfs_panel(slice(2, 4), data['sfs_east'], 'SFS (East Africa)', '#27ae60')
 
-    # Row 4: Hudson FST
-    add_panel(df_div2['fst'].values, r'Hudson $F_{ST}$ (pop1 vs pop2)',
-              r'$F_{ST}$', color='#c0392b')
-
-    # Row 5: Dxy
-    add_panel(df_div2['dxy'].values, r'$D_{xy}$ (pop1 vs pop2)',
-              r'$D_{xy}$', color='#16a085')
-
-    # Row 6: Garud H12
-    add_panel(df_garud['garud_h12'].values, "Garud's H12", 'H12',
-              color='#e67e22')
-
-    # Row 7: Mean nSL (may be None if OOM)
-    if df_nsl is not None:
-        ax = add_panel(df_nsl['mean_nsl'].values, 'Mean nSL', 'nSL',
-                       color='#2c3e50')
-        ax.axhline(0, color='0.4', linewidth=0.5, linestyle='--')
-    else:
-        ax = add_panel(np.full(len(pos_mb), np.nan),
-                       'Mean nSL (skipped: OOM)', 'nSL', color='#bdc3c7')
-        ax.text(0.5, 0.5, 'OOM at full-arm scale', transform=ax.transAxes,
-                ha='center', va='center', fontsize=10, color='0.5')
-
-    # Row 8: Segregating sites
-    add_panel(df_div['segregating_sites'].values, 'Segregating sites per window',
-              'S', color='#7f8c8d')
-
-    # Right column: SFS and joint SFS
-    ax_sfs = fig.add_subplot(gs[0:3, 1])
-    sfs_arr = sfs_pop1[1:-1]  # exclude 0 and n
-    ax_sfs.bar(range(1, len(sfs_arr) + 1), sfs_arr, color='#2980b9',
-               edgecolor='0.3', linewidth=0.3, width=1.0)
-    ax_sfs.set_xlabel('Derived allele count', fontsize=8)
-    ax_sfs.set_ylabel('Count', fontsize=8)
-    ax_sfs.set_title('SFS (pop1)', fontsize=9, fontweight='bold')
-    ax_sfs.set_xlim(0, min(50, len(sfs_arr)))
-    ax_sfs.tick_params(labelsize=7)
-
-    ax_jsfs = fig.add_subplot(gs[3:6, 1])
-    # Log-scale joint SFS heatmap
-    jsfs_plot = np.log10(jsfs + 1)
-    n1 = min(50, jsfs_plot.shape[0])
-    n2 = min(50, jsfs_plot.shape[1])
-    im = ax_jsfs.imshow(jsfs_plot[:n1, :n2].T, origin='lower', aspect='auto',
-                         cmap='viridis')
-    ax_jsfs.set_xlabel('pop1 DAC', fontsize=8)
-    ax_jsfs.set_ylabel('pop2 DAC', fontsize=8)
-    ax_jsfs.set_title('Joint SFS (log10)', fontsize=9, fontweight='bold')
+    ax_jsfs = fig.add_subplot(gs[4:6, 1])
+    jsfs_plot = np.log10(np.maximum(data['jsfs'], 1))
+    n1 = min(40, jsfs_plot.shape[0])
+    n2 = min(40, jsfs_plot.shape[1])
+    im = ax_jsfs.imshow(jsfs_plot[:n1, :n2].T, origin='lower', aspect='equal',
+                        cmap='viridis', interpolation='nearest')
+    ax_jsfs.set_xlabel('West Africa DAC', fontsize=8)
+    ax_jsfs.set_ylabel('East Africa DAC', fontsize=8)
+    ax_jsfs.set_title('Joint SFS (log10)', fontsize=10, fontweight='bold', pad=6)
     ax_jsfs.tick_params(labelsize=7)
-    plt.colorbar(im, ax=ax_jsfs, fraction=0.046, pad=0.04)
+    cb = plt.colorbar(im, ax=ax_jsfs, fraction=0.046, pad=0.04, shrink=0.8)
+    cb.ax.tick_params(labelsize=6)
 
-    # Timing breakdown
-    ax_time = fig.add_subplot(gs[6:9, 1])
-    compute_timings = [(t['step'], t['time_s']) for t in timings
-                       if t['step'] not in ('load_data', 'gpu_transfer',
-                                             'TOTAL_COMPUTE', 'TOTAL_WITH_IO')]
-    names = [t[0][:25] for t in compute_timings]
-    times = [t[1] for t in compute_timings]
+    ax_time = fig.add_subplot(gs[6:8, 1])
+    compute_rows = timing_df[~timing_df['step'].isin(
+        ['load_data', 'gpu_transfer', 'TOTAL_COMPUTE', 'TOTAL_WITH_IO'])]
+    label_map = {
+        'diversity (pi, theta_w, tajimas_d, theta_h, theta_l)': 'diversity (5 stats)',
+        'neutrality tests (fay_wu_h, normalized_fay_wu_h, zeng_e)': 'neutrality (3 tests)',
+        'divergence (fst, fst_wc, dxy, da)': 'divergence (4 stats)',
+        'garud_h (h1, h12, h123, h2h1)': 'Garud H (4 stats)',
+    }
+    names = [label_map.get(s, s) for s in compute_rows['step'].values]
+    times = compute_rows['time_s'].values
+    total = timing_df.loc[timing_df['step'] == 'TOTAL_COMPUTE', 'time_s'].values[0]
     colors_bar = plt.cm.Set2(np.linspace(0, 1, len(names)))
     ax_time.barh(range(len(names)), times, color=colors_bar,
                  edgecolor='0.3', linewidth=0.5)
     ax_time.set_yticks(range(len(names)))
     ax_time.set_yticklabels(names, fontsize=7)
+    ax_time.set_xscale('log')
     ax_time.set_xlabel('Time (seconds)', fontsize=8)
-    ax_time.set_title(f'Compute time ({total_compute:.1f}s total)',
-                      fontsize=9, fontweight='bold')
+    ax_time.set_title(f'Compute time ({total:.1f}s total)', fontsize=10,
+                      fontweight='bold', pad=6)
     ax_time.tick_params(labelsize=7)
     ax_time.invert_yaxis()
 
-    fig.suptitle(f'pg_gpu: Ag1000G {CHROM} genome scan\n'
-                 f'{hm.num_haplotypes} haplotypes, {hm.num_variants:,} variants, '
-                 f'{WINDOW_SIZE//1000}kb windows',
-                 fontsize=12, fontweight='bold', y=0.995)
+    fig.suptitle(f"Ag1000G {CHROM} genome scan\n"
+                 f"{int(data['n_hap'])} haplotypes, {int(data['n_var']):,} variants, "
+                 f"{WINDOW_SIZE // 1000}kb windows, {STEP_SIZE // 1000}kb step",
+                 fontsize=11, fontweight='bold')
 
-    fig.savefig(f"{OUT_DIR_FIG}/ag1000g_genome_scan.pdf",
-                bbox_inches='tight', dpi=150)
-    print(f"Figure saved to {OUT_DIR_FIG}/ag1000g_genome_scan.pdf")
+    for ext in ("pdf", "png"):
+        fig.savefig(f"{OUT_DIR_FIG}/ag1000g_genome_scan.{ext}",
+                    bbox_inches='tight', dpi=150)
+    print(f"Figure saved to {OUT_DIR_FIG}/ag1000g_genome_scan.pdf and .png")
 
-    # Print scalar results
-    print(f"\nScalar statistics:")
-    for k, v in scalar.items():
-        print(f"  {k}: {v:.6f}")
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--figure-only", action="store_true",
+                      help="compute and draw, but keep the committed timing table")
+    mode.add_argument("--replot", action="store_true",
+                      help="draw from the saved plot data, with no GPU work")
+    args = parser.parse_args()
+
+    if args.replot:
+        data = dict(np.load(PLOT_DATA))
+        timing_df = pd.read_csv(TIMING_CSV)
+    else:
+        hm, t_load = load_data()
+        data, timing_df = compute(hm, t_load)
+        np.savez_compressed(PLOT_DATA, **data)
+        print(f"Plot data saved to {PLOT_DATA}")
+        if args.figure_only:
+            timing_df = pd.read_csv(TIMING_CSV)
+            print(f"Timing panel from the committed {TIMING_CSV}")
+        else:
+            timing_df.to_csv(TIMING_CSV, index=False)
+
+    print("\nGenerating figure...", flush=True)
+    make_figure(data, timing_df)
 
 
 if __name__ == "__main__":
