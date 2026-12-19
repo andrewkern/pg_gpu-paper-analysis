@@ -28,6 +28,7 @@ Usage:
         python 01_accuracy/scripts/four_pop_ld_demo.py
 """
 
+import io
 import os
 import time
 import pickle
@@ -77,6 +78,22 @@ def demographic_model():
 
 # -- Simulation ---------------------------------------------------------------
 
+def _write_single_alt_vcf(ts, path, **kwargs):
+    """Write ts as a VCF that keeps only sites with one ALT allele.
+
+    moments skips every site with more than one ALT allele, while pg_gpu
+    keeps a site whose present alleles are any two (for example REF and
+    the second ALT). Keeping only one-ALT sites gives both libraries the
+    same site set, so the comparison measures the computation alone.
+    """
+    buf = io.StringIO()
+    ts.write_vcf(buf, **kwargs)
+    with open(path, "w") as f:
+        for line in buf.getvalue().splitlines(keepends=True):
+            if line.startswith("#") or "," not in line.split("\t", 5)[4]:
+                f.write(line)
+
+
 def _simulate_one(args):
     """Worker for parallel simulation."""
     ii, demog = args
@@ -89,8 +106,7 @@ def _simulate_one(args):
     )
     ts = msprime.sim_mutations(ts, rate=MUT_RATE, random_seed=ii + 100)
     vcf_path = os.path.join(DATA_DIR, f"rep_{ii}.vcf")
-    with open(vcf_path, "w") as f:
-        ts.write_vcf(f, allow_position_zero=True)
+    _write_single_alt_vcf(ts, vcf_path, allow_position_zero=True)
     return ii
 
 

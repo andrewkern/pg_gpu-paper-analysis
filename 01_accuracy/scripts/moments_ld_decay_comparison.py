@@ -33,6 +33,7 @@ Usage:
         python 01_accuracy/scripts/moments_ld_decay_comparison.py
 """
 
+import io
 import os
 import time
 import pickle
@@ -72,6 +73,22 @@ def demographic_model():
     return b.resolve()
 
 
+def _write_single_alt_vcf(ts, path, **kwargs):
+    """Write ts as a VCF that keeps only sites with one ALT allele.
+
+    moments skips every site with more than one ALT allele, while pg_gpu
+    keeps a site whose present alleles are any two (for example REF and
+    the second ALT). Keeping only one-ALT sites gives both libraries the
+    same site set, so the comparison measures the computation alone.
+    """
+    buf = io.StringIO()
+    ts.write_vcf(buf, **kwargs)
+    with open(path, "w") as f:
+        for line in buf.getvalue().splitlines(keepends=True):
+            if line.startswith("#") or "," not in line.split("\t", 5)[4]:
+                f.write(line)
+
+
 def simulate_data():
     """Simulate replicate regions with msprime and write VCFs."""
     os.makedirs(DATA_DIR, exist_ok=True)
@@ -91,8 +108,7 @@ def simulate_data():
     for ii, ts in enumerate(tree_sequences):
         ts = msprime.sim_mutations(ts, rate=MUT_RATE, random_seed=ii + 1)
         vcf_path = os.path.join(DATA_DIR, f"rep_{ii}.vcf")
-        with open(vcf_path, "w") as f:
-            ts.write_vcf(f)
+        _write_single_alt_vcf(ts, vcf_path)
 
     # Write samples file
     with open(os.path.join(DATA_DIR, "samples.txt"), "w") as f:
