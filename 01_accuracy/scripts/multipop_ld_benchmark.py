@@ -37,6 +37,28 @@ from pg_gpu.moments_ld import compute_ld_statistics
 # the plot doesn't pay the simulation + moments parsing cost twice.
 CACHE_DIR = Path("01_accuracy/tables/multipop_ld_benchmark_cache")
 OUT_DIR_FIG = Path("01_accuracy/figures")
+
+# Okabe-Ito colours, one per tool, the same in every figure of the paper.
+# pg_gpu, scikit-allel and PLINK2 differ in lightness as well as hue, so
+# they stay apart under protanopia, deuteranopia and tritanopia and in a
+# gray-scale print. moments is lighter than pg_gpu but near it in hue under
+# protanopia, so a figure that shows both also names each bar.
+# PLINK2 is Okabe-Ito black, softened to a dark gray.
+TOOL_COLORS = {
+    "pg_gpu": "#0072B2",        # blue
+    "scikit-allel": "#D55E00",  # vermillion
+    "PLINK2": "#333333",        # dark gray
+    "moments": "#CC79A7",       # reddish purple
+}
+# LD statistic types: Okabe-Ito colours that no tool uses, far apart in
+# lightness (black, sky blue, orange), each with its own marker shape, so
+# the type reads without colour too.
+LD_TYPE_STYLE = {
+    "DD": {"color": "#000000", "marker": "o"},
+    "Dz": {"color": "#56B4E9", "marker": "s"},
+    "pi2": {"color": "#E69F00", "marker": "^"},
+}
+
 BP_BINS = np.logspace(2, 6, 6)
 
 # Simulation parameters
@@ -178,58 +200,50 @@ def compare(moments_stats, gpu_stats):
 
 def plot_results(mom, gpu, labels, stat_names, t_moments, t_pg, n_pops):
     """Create a two-panel figure: correspondence plot + timing comparison."""
-    sns.set_theme(style="whitegrid", context="talk")
+    sns.set_theme(style="ticks", context="talk")
 
     fig, axes = plt.subplots(1, 2, figsize=(13, 5.5),
                               gridspec_kw={'width_ratios': [3, 2]})
 
     ax = axes[0]
-    colors = []
-    for lab in labels:
-        if lab.startswith('DD'):
-            colors.append('#3498db')
-        elif lab.startswith('Dz'):
-            colors.append('#2ecc71')
-        else:
-            colors.append('#e74c3c')
-
-    ax.scatter(mom, gpu, c=colors, alpha=0.7, s=40, edgecolors='0.3', linewidths=0.3)
+    types = np.array(['DD' if lab.startswith('DD') else
+                      'Dz' if lab.startswith('Dz') else 'pi2'
+                      for lab in labels])
+    for ld_type, style in LD_TYPE_STYLE.items():
+        sel = types == ld_type
+        ax.scatter(mom[sel], gpu[sel], label=ld_type, alpha=0.8, s=40,
+                   linewidths=0, **style)
     lo = min(mom.min(), gpu.min())
     hi = max(mom.max(), gpu.max())
     margin = (hi - lo) * 0.05
     ax.plot([lo - margin, hi + margin], [lo - margin, hi + margin],
-            'k--', alpha=0.4, linewidth=0.8)
+            color='0.5', linestyle='--', linewidth=0.8, zorder=0)
     ax.set_xlabel("moments")
     ax.set_ylabel("pg_gpu")
-    ax.set_title(f"{n_pops}-population LD statistics")
+    ax.set_title(f"{n_pops}-population LD statistics", loc='left')
     ax.set_xscale('symlog', linthresh=1e-6)
     ax.set_yscale('symlog', linthresh=1e-6)
     ticks = [-1e-2, -1e-4, 0, 1e-4, 1e-2, 1, 1e2]
     ax.set_xticks(ticks)
     ax.set_yticks(ticks)
-
-    from matplotlib.patches import Patch
-    ax.legend(handles=[Patch(color='#3498db', label='DD'),
-                       Patch(color='#2ecc71', label='Dz'),
-                       Patch(color='#e74c3c', label='pi2')],
-              loc='upper left', fontsize=10)
+    ax.legend(loc='upper left', frameon=False, handletextpad=0.2)
+    sns.despine(ax=ax)
 
     ax2 = axes[1]
     tools = ['moments', 'pg_gpu']
     times = [t_moments, t_pg]
-    bars = ax2.bar(tools, times, color=['#e74c3c', '#2ecc71'],
-                   edgecolor='0.3', linewidth=0.5)
+    ax2.bar(tools, times, color=[TOOL_COLORS[t] for t in tools], linewidth=0)
     ax2.set_ylabel("Wall time (s)")
-    ax2.set_title(f"Speedup: {t_moments/t_pg:.0f}x")
+    ax2.set_title(f"Speedup: {t_moments/t_pg:.0f}x", loc='left')
     ax2.set_yscale('log')
-    for bar, t in zip(bars, times):
-        ax2.text(bar.get_x() + bar.get_width()/2, t * 1.2,
-                 f"{t:.2f}s", ha='center', va='bottom', fontsize=11)
+    # Headroom so the time printed over the taller bar clears the title.
+    ax2.set_ylim(top=max(times) * 4)
+    for i, t in enumerate(times):
+        ax2.text(i, t * 1.2, f"{t:.2f}s", ha='center', va='bottom',
+                 fontsize=12)
+    ax2.tick_params(axis='x', length=0)
+    sns.despine(ax=ax2, bottom=True)
 
-    n_bins = len(mom) // len(stat_names)
-    fig.suptitle(f"pg_gpu vs moments: {n_pops}-population LD (DD, Dz, pi2)\n"
-                 f"{n_pops}-pop split model, {len(stat_names)} statistics x {n_bins} distance bins",
-                 fontsize=13, y=1.02)
     plt.tight_layout()
     OUT_DIR_FIG.mkdir(parents=True, exist_ok=True)
     outfile = OUT_DIR_FIG / f"moments_ld_{n_pops}pop.png"

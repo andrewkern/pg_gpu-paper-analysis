@@ -8,33 +8,52 @@ shared statistics across all three tools on identical data.
 Produces:
   - tables/benchmark_simulated.csv
   - figures/benchmark_simulated.pdf
+
+With --replot, rebuilds the figure from the committed
+tables/benchmark_simulated.csv without timing anything; that mode needs
+no GPU and does not rewrite the table.
 """
 
+import argparse
 import os
 import time
 import tempfile
 import subprocess
 import numpy as np
 import pandas as pd
-import msprime
-import allel
-import cupy as cp
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import seaborn as sns
 
-from pg_gpu import GenotypeMatrix, HaplotypeMatrix, diversity, divergence, decomposition, sfs
+# The simulation and timing imports (msprime, scikit-allel, CuPy, pg_gpu)
+# live in the functions that time things, so --replot runs without a GPU.
 
 OUT_DIR_FIG = "02_performance/figures"
 OUT_DIR_TBL = "02_performance/tables"
 
 PLINK2 = os.path.expanduser("~/bin/plink2")
 N_DIP = 500  # diploid individuals per population
+TABLE = f"{OUT_DIR_TBL}/benchmark_simulated.csv"
+FIGURE = f"{OUT_DIR_FIG}/benchmark_simulated.pdf"
+
+# Okabe-Ito colours, one per tool, the same in every figure of the paper.
+# pg_gpu, scikit-allel and PLINK2 differ in lightness as well as hue, so
+# they stay apart under protanopia, deuteranopia and tritanopia and in a
+# gray-scale print. moments is lighter than pg_gpu but near it in hue under
+# protanopia, so a figure that shows both also names each bar.
+# PLINK2 is Okabe-Ito black, softened to a dark gray.
+TOOL_COLORS = {
+    "pg_gpu": "#0072B2",        # blue
+    "scikit-allel": "#D55E00",  # vermillion
+    "PLINK2": "#333333",        # dark gray
+    "moments": "#CC79A7",       # reddish purple
+}
 
 
 def simulate():
     """Simulate two-population data."""
+    import msprime
     print("Simulating data...", flush=True)
     demography = msprime.Demography()
     demography.add_population(name="pop1", initial_size=10_000)
@@ -55,6 +74,7 @@ def simulate():
 
 def export_vcf_and_plink(hm, tmpdir):
     """Export HaplotypeMatrix to VCF and PLINK bed."""
+    import cupy as cp
     # Host copies: the loop below reads one element at a time, which on a
     # GPU array is one device-to-host copy per genotype.
     hap = cp.asnumpy(cp.asarray(hm.haplotypes))
@@ -95,6 +115,7 @@ def export_vcf_and_plink(hm, tmpdir):
 
 def bench(fn, n_warmup=1, n_iter=3, sync_gpu=False):
     """Time a function, return median."""
+    import cupy as cp
     for _ in range(n_warmup):
         fn()
         if sync_gpu:
@@ -111,7 +132,49 @@ def bench(fn, n_warmup=1, n_iter=3, sync_gpu=False):
     return np.median(times)
 
 
-def main():
+def make_figure(df, outpath):
+    """Grouped horizontal bars of wall-clock time per statistic and tool."""
+    has_plink = 'plink_s' in df.columns and df['plink_s'].notna().any()
+
+    sns.set_theme(style="ticks", context="paper", font_scale=1.3)
+    fig, ax = plt.subplots(figsize=(7.2, 0.55 * len(df) + 1.2))
+
+    y = np.arange(len(df))
+    series = [('pg_gpu_s', 'pg_gpu'), ('allel_s', 'scikit-allel')]
+    if has_plink:
+        series.append(('plink_s', 'PLINK2'))
+    h = 0.8 / len(series)
+    for i, (col, tool) in enumerate(series):
+        # PLINK2 times only some statistics; its missing bars are left out
+        # rather than drawn at zero, which a log axis cannot show.
+        ax.barh(y + (i - (len(series) - 1) / 2) * h, df[col], h,
+                label=tool, color=TOOL_COLORS[tool], linewidth=0)
+
+    ax.set_xscale('log')
+    ax.set_xlabel('Wall-clock time (s)')
+    # Offsetting a spine resets its tick labels, so despine before they
+    # are set.
+    sns.despine(ax=ax, offset=4)
+    ax.spines['left'].set_visible(False)
+    ax.set_yticks(y)
+    ax.set_yticklabels(df['statistic'])
+    ax.tick_params(axis='y', length=0)
+    ax.set_ylim(len(df) - 0.5, -0.5)
+    ax.legend(frameon=False, loc='lower right', bbox_to_anchor=(1, 1),
+              ncol=len(series), handlelength=1, borderaxespad=0)
+    ax.set_title('Simulated data', loc='left')
+    fig.tight_layout()
+    fig.savefig(outpath, bbox_inches='tight')
+    print(f"Figure saved to {outpath}")
+
+
+def run_benchmarks():
+    """Simulate the data, time each tool, and write the table."""
+    import allel
+    import cupy as cp
+    from pg_gpu import (GenotypeMatrix, HaplotypeMatrix, diversity,
+                        divergence, decomposition, sfs)
+
     ts = simulate()
     hm = HaplotypeMatrix.from_ts(ts)
     # Sites whose present alleles are exactly 0 and 1, which PLINK, VCF
@@ -248,41 +311,27 @@ def main():
 
     # --- Results ---
     df = pd.DataFrame(rows)
-    df.to_csv(f"{OUT_DIR_TBL}/benchmark_simulated.csv", index=False)
-    print(f"\nSaved to {OUT_DIR_TBL}/benchmark_simulated.csv")
-
-    # Figure
-    has_plink = 'plink_s' in df.columns and df['plink_s'].notna().any()
-
-    sns.set_theme(style="whitegrid", context="paper", font_scale=1.1)
-    fig, ax = plt.subplots(figsize=(10, 0.5 * len(df) + 2))
-
-    x = np.arange(len(df))
-    w = 0.25 if has_plink else 0.35
-    ax.barh(x - w, df['pg_gpu_s'], w, label='pg_gpu', color='#2ecc71',
-            edgecolor='0.3', linewidth=0.5)
-    ax.barh(x, df['allel_s'], w, label='scikit-allel', color='#e74c3c',
-            edgecolor='0.3', linewidth=0.5)
-    if has_plink:
-        plink_vals = df['plink_s'].fillna(0)
-        ax.barh(x + w, plink_vals, w, label='PLINK2', color='#3498db',
-                edgecolor='0.3', linewidth=0.5)
-
-    ax.set_yticks(x)
-    ax.set_yticklabels(df['statistic'])
-    ax.set_xscale('log')
-    ax.set_xlabel('Wall-clock time (seconds)')
-    ax.set_title(f'Performance: pg_gpu vs allel vs PLINK2\n'
-                 f'({n_hap} haplotypes, {hm.num_variants:,} variants, simulated)')
-    ax.legend(fontsize=9)
-    ax.invert_yaxis()
-    plt.tight_layout()
-    fig.savefig(f"{OUT_DIR_FIG}/benchmark_simulated.pdf", bbox_inches='tight')
-    print(f"Figure saved to {OUT_DIR_FIG}/benchmark_simulated.pdf")
+    df.to_csv(TABLE, index=False)
+    print(f"\nSaved to {TABLE}")
 
     # Cleanup
     import shutil
     shutil.rmtree(tmpdir, ignore_errors=True)
+    return df
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
+    parser.add_argument("--replot", action="store_true",
+                        help="rebuild the figure from "
+                             "tables/benchmark_simulated.csv without timing "
+                             "anything")
+    args = parser.parse_args()
+
+    # The replot reads the table but never writes it back, so the committed
+    # timings keep every digit.
+    df = pd.read_csv(TABLE) if args.replot else run_benchmarks()
+    make_figure(df, FIGURE)
 
 
 if __name__ == "__main__":

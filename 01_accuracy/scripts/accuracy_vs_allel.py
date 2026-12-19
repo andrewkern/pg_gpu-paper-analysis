@@ -256,23 +256,39 @@ def main():
     scalar_rows = [r for r in rows if np.isfinite(r.get('rel_error', np.nan))
                    and r['rel_error'] > 0]
     if scalar_rows:
-        sns.set_theme(style="whitegrid", context="paper", font_scale=1.2)
-        fig, ax = plt.subplots(figsize=(8, 0.5 * len(scalar_rows) + 1.5))
+        sns.set_theme(style="ticks", context="paper", font_scale=1.3)
+        fig, ax = plt.subplots(figsize=(7.2, 0.4 * len(scalar_rows) + 1.2))
         names = [r['statistic'] for r in scalar_rows]
         errs = [r['rel_error'] for r in scalar_rows]
-        colors = ["#2ecc71" if r['match'] == 'Y' else "#f39c12" if r['match'] == '~'
-                  else "#e74c3c" for r in scalar_rows]
-        ax.barh(range(len(names)), errs, color=colors, edgecolor="0.3", linewidth=0.5)
-        ax.set_yticks(range(len(names)))
-        ax.set_yticklabels(names)
+        # Match status is ordered, so it is not coded by hue alone: a match
+        # is a mid-gray bar, an approximate match a lighter orange one and
+        # a mismatch a black one, and the last two also carry a word at
+        # their end. None of these is a tool colour.
+        status = {"Y": ("#666666", ""), "~": ("#E69F00", "approximate"),
+                  "N": ("#000000", "mismatch")}
+        ax.barh(range(len(names)), errs, height=0.7, linewidth=0,
+                color=[status[r['match']][0] for r in scalar_rows])
+        for i, (r, e) in enumerate(zip(scalar_rows, errs)):
+            if status[r['match']][1]:
+                ax.annotate(status[r['match']][1], xy=(e, i), xytext=(4, 0),
+                            textcoords='offset points', va='center',
+                            color='#1a1a1a')
         ax.set_xscale('log')
         ax.set_xlabel('Relative error vs scikit-allel')
-        ax.set_title(f'pg_gpu numerical accuracy\n(Ag1000G 3L, {hm.num_variants:,} variants, '
-                     f'{hm.num_haplotypes} haplotypes)')
-        ax.axvline(0.01, color='0.5', linestyle='--', linewidth=1, label='1% threshold')
-        ax.legend(fontsize=9)
-        ax.invert_yaxis()
-        plt.tight_layout()
+        ax.set_title('pg_gpu numerical accuracy on Ag1000G 3L', loc='left')
+        ax.axvline(0.01, color='0.4', linestyle=':', linewidth=1)
+        ax.annotate('1%', xy=(0.01, 1), xycoords=('data', 'axes fraction'),
+                    xytext=(0, 3), textcoords='offset points', ha='center',
+                    va='bottom', color='#1a1a1a')
+        # Offsetting a spine resets its tick labels, so despine before they
+        # are set.
+        sns.despine(ax=ax, offset=4)
+        ax.spines['left'].set_visible(False)
+        ax.set_yticks(range(len(names)))
+        ax.set_yticklabels(names)
+        ax.tick_params(axis='y', length=0)
+        ax.set_ylim(len(names) - 0.5, -0.5)
+        fig.tight_layout()
         fig.savefig(f"{OUT_DIR_FIG}/accuracy_vs_allel.pdf", bbox_inches='tight')
         print(f"Figure saved to {OUT_DIR_FIG}/accuracy_vs_allel.pdf")
 

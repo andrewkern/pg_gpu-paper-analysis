@@ -73,6 +73,7 @@ endef
         02_performance 02_performance/benchmark_3R \
                        02_performance/benchmark_3R_replot \
                        02_performance/benchmark_simulated \
+                       02_performance/benchmark_simulated_replot \
         03_scaling 03_scaling/scaling_samples_variants \
         05_application 05_application/build_populations \
                        05_application/ag1000g_workflow \
@@ -207,6 +208,10 @@ clean-caches:
 
 02_performance/benchmark_simulated:
 	$(call timed,$(PIXI_PY) 02_performance/scripts/benchmark_simulated.py)
+
+# Rebuild the simulated-data figure from the committed table, timing nothing.
+02_performance/benchmark_simulated_replot:
+	$(call timed,$(PIXI_PY) 02_performance/scripts/benchmark_simulated.py --replot)
 
 # -----------------------------------------------------------------------
 # 03_scaling -- sample-size + variant-count sweeps

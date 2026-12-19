@@ -26,6 +26,7 @@ import pandas as pd
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
+import matplotlib.ticker
 import seaborn as sns
 
 OUT_DIR_FIG = "02_performance/figures"
@@ -136,32 +137,66 @@ def parse_results(text):
     return pd.DataFrame(rows)
 
 
+# Okabe-Ito colours, one per tool, the same in every figure of the paper.
+# pg_gpu, scikit-allel and PLINK2 differ in lightness as well as hue, so
+# they stay apart under protanopia, deuteranopia and tritanopia and in a
+# gray-scale print. moments is lighter than pg_gpu but near it in hue under
+# protanopia, so a figure that shows both also names each bar.
+# PLINK2 is Okabe-Ito black, softened to a dark gray.
+TOOL_COLORS = {
+    "pg_gpu": "#0072B2",        # blue
+    "scikit-allel": "#D55E00",  # vermillion
+    "PLINK2": "#333333",        # dark gray
+    "moments": "#CC79A7",       # reddish purple
+}
+# Speedup tiers are ordered, so lightness carries them, not hue: a full
+# 10x or more is solid pg_gpu blue, 1x to 10x is a pale tint of the same
+# blue, and a slowdown is an open bar. Reference lines at the 1x and 10x
+# ticks give each tier a position cue as well.
+TIER_HIGH = TOOL_COLORS["pg_gpu"]
+TIER_MID = "#9ECAE1"
+
+
 def make_speedup_figure(df, outpath):
     """Horizontal bar chart of speedups."""
     compared = df.dropna(subset=['speedup']).sort_values('speedup')
     if len(compared) == 0:
         return
 
-    sns.set_theme(style="whitegrid", context="paper", font_scale=1.1)
-    fig, ax = plt.subplots(figsize=(8, 0.4 * len(compared) + 1.5))
+    sns.set_theme(style="ticks", context="paper", font_scale=1.3)
+    fig, ax = plt.subplots(figsize=(7.2, 0.32 * len(compared) + 1.2))
 
-    colors = ["#2ecc71" if s >= 10 else "#f39c12" if s >= 1 else "#e74c3c"
-              for s in compared['speedup']]
-    bars = ax.barh(range(len(compared)), compared['speedup'].values,
-                   color=colors, edgecolor="0.3", linewidth=0.5)
+    speedups = compared['speedup'].values
+    fills = [TIER_HIGH if s >= 10 else TIER_MID if s >= 1 else "white"
+             for s in speedups]
+    # Each bar starts at 1x, so its length is the gain or the loss on the
+    # log axis, and a slowdown would extend to the left of the 1x line.
+    ax.barh(range(len(compared)), speedups - 1, left=1, height=0.7,
+            color=fills, edgecolor=TIER_HIGH, linewidth=0.8)
     ax.set_yticks(range(len(compared)))
-    ax.set_yticklabels(compared['statistic'].values, fontsize=9)
+    ax.set_yticklabels(compared['statistic'].values)
     ax.set_xscale('log')
-    ax.axvline(1, color='0.4', linestyle='--', linewidth=1)
+    ticks = [t for t in (0.1, 1, 10, 100, 1000)
+             if speedups.min() / 2 <= t <= speedups.max() * 2]
+    ax.set_xticks(ticks)
+    ax.set_xticklabels([f"{t:g}x" for t in ticks])
+    ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
+    ax.set_xlim(min(0.8, speedups.min() / 1.3), speedups.max() * 1.6)
     ax.set_xlabel('Speedup (pg_gpu / scikit-allel)')
-    ax.set_title('pg_gpu performance on Ag1000G 3R\n'
-                 '(2940 haplotypes, 10.9M variants)')
+    ax.set_title('pg_gpu speedup on Ag1000G 3R', loc='left')
+    ax.axvline(1, color='0.3', linewidth=0.8, zorder=0)
+    ax.axvline(10, color='0.4', linestyle=':', linewidth=1, zorder=0)
 
-    for bar, sp in zip(bars, compared['speedup'].values):
-        ax.text(bar.get_width() * 1.15, bar.get_y() + bar.get_height() / 2,
-                f"{sp:.0f}x", va='center', fontsize=8)
+    for sp, y in zip(speedups, range(len(compared))):
+        ax.annotate(f"{sp:.0f}x" if sp >= 10 else f"{sp:.1f}x",
+                    xy=(max(sp, 1), y), xytext=(4, 0),
+                    textcoords='offset points', va='center', color='#1a1a1a')
 
-    plt.tight_layout()
+    ax.set_ylim(-0.6, len(compared) - 0.4)
+    sns.despine(ax=ax, offset=4)
+    ax.tick_params(axis='y', length=0)
+    ax.spines['left'].set_visible(False)
+    fig.tight_layout()
     fig.savefig(outpath, bbox_inches='tight')
     print(f"Figure saved to {outpath}")
 
@@ -172,23 +207,32 @@ def make_walltime_figure(df, outpath):
     if len(compared) == 0:
         return
 
-    sns.set_theme(style="whitegrid", context="paper", font_scale=1.1)
-    fig, ax = plt.subplots(figsize=(10, 5))
+    sns.set_theme(style="ticks", context="paper", font_scale=1.3)
+    fig, ax = plt.subplots(figsize=(7.2, 5.6))
     x = np.arange(len(compared))
-    w = 0.35
+    w = 0.4
 
-    ax.bar(x - w/2, compared['pg_gpu_s'], w, label='pg_gpu', color='#2ecc71',
-           edgecolor='0.3', linewidth=0.5)
-    ax.bar(x + w/2, compared['allel_s'], w, label='scikit-allel', color='#e74c3c',
-           edgecolor='0.3', linewidth=0.5)
+    ax.bar(x - w/2, compared['pg_gpu_s'], w, label='pg_gpu',
+           color=TOOL_COLORS['pg_gpu'], linewidth=0)
+    ax.bar(x + w/2, compared['allel_s'], w, label='scikit-allel',
+           color=TOOL_COLORS['scikit-allel'], linewidth=0)
     ax.set_yscale('log')
-    ax.set_ylabel('Wall-clock time (seconds)')
+    ax.set_ylabel('Wall-clock time (s)')
+    # Offsetting a spine resets its tick labels, so despine before the
+    # labels are rotated.
+    sns.despine(ax=ax, offset=4)
+    ax.spines['bottom'].set_visible(False)
     ax.set_xticks(x)
-    ax.set_xticklabels(compared['statistic'], rotation=45, ha='right', fontsize=8)
-    ax.legend()
-    ax.set_title('Absolute wall-clock time on Ag1000G 3R')
+    ax.set_xticklabels(compared['statistic'])
+    plt.setp(ax.get_xticklabels(), rotation=55, ha='right',
+             rotation_mode='anchor')
+    ax.tick_params(axis='x', length=0)
+    ax.set_xlim(-0.6, len(compared) - 0.4)
+    ax.legend(frameon=False, loc='lower right', bbox_to_anchor=(1, 1),
+              ncol=2, handlelength=1, borderaxespad=0)
+    ax.set_title('Wall-clock time on Ag1000G 3R', loc='left')
 
-    plt.tight_layout()
+    fig.tight_layout()
     fig.savefig(outpath, bbox_inches='tight')
     print(f"Figure saved to {outpath}")
 
