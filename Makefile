@@ -71,6 +71,7 @@ endef
                     01_accuracy/four_pop_ld_demo \
                     01_accuracy/moments_ld_decay_comparison \
         02_performance 02_performance/benchmark_3R \
+                       02_performance/tskit_comparison \
                        02_performance/benchmark_3R_replot \
                        02_performance/benchmark_simulated \
                        02_performance/benchmark_simulated_replot \
@@ -199,6 +200,10 @@ clean-caches:
 # -----------------------------------------------------------------------
 
 02_performance: 02_performance/benchmark_3R 02_performance/benchmark_simulated
+
+# tskit's statistics against from_ts plus pg_gpu (Reviewer 3, point 3.5).
+02_performance/tskit_comparison:
+	$(call timed,$(PIXI_PY) 02_performance/scripts/tskit_comparison.py)
 
 02_performance/benchmark_3R:
 	$(call timed,$(PIXI_PY) 02_performance/scripts/benchmark_3R.py)
