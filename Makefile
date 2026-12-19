@@ -76,6 +76,7 @@ endef
         03_scaling 03_scaling/scaling_samples_variants \
         05_application 05_application/build_populations \
                        05_application/ag1000g_workflow \
+                       05_application/ag1000g_workflow_allel \
                        05_application/ag1000g_workflow_figure_only \
                        05_application/ag1000g_workflow_replot \
                        05_application/ag1000g_lostruct \
@@ -242,6 +243,11 @@ clean-caches:
 
 05_application/ag1000g_workflow_replot:
 	$(call timed,$(PIXI_PY) 05_application/scripts/ag1000g_workflow.py --replot)
+
+# The Figure 2 workflow in scikit-allel, timed (CPU only); for the
+# comparison with pg_gpu, run it on the same quiet host as the timing runs.
+05_application/ag1000g_workflow_allel: 05_application/build_populations
+	$(call timed,$(PIXI_PY) 05_application/scripts/ag1000g_workflow_allel.py)
 
 05_application/ag1000g_lostruct:
 	$(call timed,$(PIXI_PY) 05_application/scripts/ag1000g_lostruct.py)
