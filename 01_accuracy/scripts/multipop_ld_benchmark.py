@@ -118,11 +118,17 @@ def run_moments(vcf_path, pop_path, pops, n_pops, use_cache=True):
 
 def run_pg_gpu(vcf_path, pop_path, pops):
     """Run pg_gpu LD computation (VCF pre-loaded, only GPU time measured)."""
+    import cupy as cp
     from pg_gpu.haplotype_matrix import HaplotypeMatrix
 
     hm = HaplotypeMatrix.from_vcf(vcf_path, phased=True)
     hm.load_pop_file(pop_path, pops=pops)
-    hm = hm.restrict_to_biallelic().restrict_to_segregating()
+    # Sites whose present alleles are exactly 0 and 1, which PLINK, VCF
+    # export, scikit-allel and moments assume. restrict_to_biallelic would
+    # also keep a two-allele site coded 0/2 or 1/2.
+    h = cp.asarray(hm.haplotypes)
+    keep = (h <= 1).all(axis=0) & (h == 0).any(axis=0) & (h == 1).any(axis=0)
+    hm = hm.filter(variants=cp.asnumpy(keep), drop_all_missing=False)
     hm.transfer_to_gpu()
 
     # Warmup

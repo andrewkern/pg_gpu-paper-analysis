@@ -17,6 +17,7 @@ import os
 import time
 import tempfile
 import subprocess
+import cupy as cp
 import numpy as np
 import pandas as pd
 import msprime
@@ -59,7 +60,12 @@ def simulate():
 def export_plink(ts, tmpdir):
     """Export tree sequence to PLINK bed/bim/fam format."""
     hm = HaplotypeMatrix.from_ts(ts)
-    hm = hm.restrict_to_biallelic().restrict_to_segregating()
+    # Sites whose present alleles are exactly 0 and 1, which PLINK, VCF
+    # export, scikit-allel and moments assume. restrict_to_biallelic would
+    # also keep a two-allele site coded 0/2 or 1/2.
+    h = cp.asarray(hm.haplotypes)
+    keep = (h <= 1).all(axis=0) & (h == 0).any(axis=0) & (h == 1).any(axis=0)
+    hm = hm.filter(variants=cp.asnumpy(keep), drop_all_missing=False)
     hap = hm.haplotypes  # (n_hap, n_var)
     n_hap, n_var = hap.shape
     n_ind = n_hap // 2

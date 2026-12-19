@@ -55,10 +55,12 @@ def simulate():
 
 def export_vcf_and_plink(hm, tmpdir):
     """Export HaplotypeMatrix to VCF and PLINK bed."""
-    hap = hm.haplotypes
+    # Host copies: the loop below reads one element at a time, which on a
+    # GPU array is one device-to-host copy per genotype.
+    hap = cp.asnumpy(cp.asarray(hm.haplotypes))
     n_hap, n_var = hap.shape
     n_ind = n_hap // 2
-    pos = hm.positions
+    pos = cp.asnumpy(cp.asarray(hm.positions))
 
     vcf_path = os.path.join(tmpdir, "data.vcf")
     with open(vcf_path, 'w') as f:
@@ -112,7 +114,12 @@ def bench(fn, n_warmup=1, n_iter=3, sync_gpu=False):
 def main():
     ts = simulate()
     hm = HaplotypeMatrix.from_ts(ts)
-    hm = hm.restrict_to_biallelic().restrict_to_segregating()
+    # Sites whose present alleles are exactly 0 and 1, which PLINK, VCF
+    # export, scikit-allel and moments assume. restrict_to_biallelic would
+    # also keep a two-allele site coded 0/2 or 1/2.
+    h = cp.asarray(hm.haplotypes)
+    keep = (h <= 1).all(axis=0) & (h == 0).any(axis=0) & (h == 1).any(axis=0)
+    hm = hm.filter(variants=cp.asnumpy(keep), drop_all_missing=False)
     n_hap = hm.num_haplotypes
     n_half = n_hap // 2
     hm.sample_sets = {
@@ -122,8 +129,9 @@ def main():
     print(f"  {n_hap} haplotypes x {hm.num_variants:,} biallelic variants")
 
     # Build allel objects
-    hap_np = hm.haplotypes
-    pos_np = hm.positions
+    # The site filters return a matrix on the GPU; scikit-allel needs host arrays.
+    hap_np = cp.asnumpy(cp.asarray(hm.haplotypes))
+    pos_np = cp.asnumpy(cp.asarray(hm.positions))
     gt = np.stack([hap_np[0::2], hap_np[1::2]], axis=-1).transpose(1, 0, 2)
     g = allel.GenotypeArray(gt)
     pos_allel = allel.SortedIndex(pos_np)
