@@ -1,0 +1,29 @@
+{
+  "date_utc": "2026-12-19T05:46:11+00:00",
+  "host": "n0159.talapas.uoregon.edu",
+  "load_average_1_5_15min": [
+    0.9,
+    0.3,
+    0.1
+  ],
+  "cpu_count": 48,
+  "pg_gpu": {
+    "version": "0.2.0",
+    "commit": "14e7796d76208ca54ce66d78f0410eaa6d4c19df",
+    "tag": "v0.2.0",
+    "dirty": false,
+    "path": "/gpfs/projects/kernlab/adkern/pg_gpu_paper_timing/pg_gpu-v0.2.0"
+  },
+  "analysis_commit": "4df88df6b871a7fe7d582275f2f7b2642e9fc6ba",
+  "python": "3.14.7",
+  "numpy": "2.5.2",
+  "cupy": "14.2.0",
+  "cuda_runtime": "12.9",
+  "cuda_driver": "13.0",
+  "nvidia_driver": "580.178.04",
+  "gpu": {
+    "name": "NVIDIA A100 80GB PCIe",
+    "memory_gib": 79.2,
+    "pci_bus_id": "0000:E8:00.0"
+  }
+}
