@@ -1,6 +1,6 @@
 {
   "chromosome": "15",
-  "chromosome_length": 101991176,
+  "chromosome_length": 101991175,
   "haplotypes_per_pop": 100000,
   "n_sites": 11638651,
   "garud_subsample": 1000,
@@ -14,22 +14,22 @@
   ],
   "ld_heatmap_n_snps": 2000,
   "windows": {
-    "10kb": 8220,
+    "10kb": 8219,
     "100kb": 822,
     "1mb": 165
   },
   "genomewide_100kb": {
-    "mean_pi_AFR": 0.0007463995408274451,
-    "mean_pi_EUR": 0.0005445217740201248,
-    "mean_theta_w_AFR": 0.005867839682177826,
-    "mean_theta_w_EUR": 0.005856455993472346,
-    "mean_tajimas_d_AFR": -2.257691089402704,
-    "mean_tajimas_d_EUR": -2.346162845369407,
-    "mean_normalized_fay_wu_h_AFR": 0.027775974635958336,
-    "mean_normalized_fay_wu_h_EUR": -0.08248740857174942,
-    "mean_fst": 0.16183473000820947,
-    "mean_dxy": 0.000774987318846831,
-    "mean_da": 0.00012952666142304625,
+    "mean_pi_AFR": 0.000786192697732531,
+    "mean_pi_EUR": 0.0005735726608172223,
+    "mean_theta_w_AFR": 0.0061804156382882485,
+    "mean_theta_w_EUR": 0.0061684335017575245,
+    "mean_tajimas_d_AFR": -2.2576628573607964,
+    "mean_tajimas_d_EUR": -2.346151282161312,
+    "mean_normalized_fay_wu_h_AFR": 0.02777077549432555,
+    "mean_normalized_fay_wu_h_EUR": -0.0825055551160303,
+    "mean_fst": 0.161756583807873,
+    "mean_dxy": 0.0008163168453380313,
+    "mean_da": 0.0001364341660631569,
     "total_segregating_sites_AFR": 5830887.0,
     "total_segregating_sites_EUR": 5819575.0
   }
