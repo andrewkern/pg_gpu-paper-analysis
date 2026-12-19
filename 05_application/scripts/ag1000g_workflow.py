@@ -12,6 +12,7 @@ Produces:
   - figures/ag1000g_genome_scan.pdf
 """
 
+import os
 import time
 import numpy as np
 import pandas as pd
@@ -32,11 +33,13 @@ from pg_gpu.accessible import AccessibleMask
 OUT_DIR_FIG = "05_application/figures"
 OUT_DIR_TBL = "05_application/tables"
 
-ZARR_PATH = "/sietch_colab/data_share/Ag1000G/Ag3.0/vcf/phased_vcf/AgamP3.phased.zarr"
+# Ag1000G Ag3.0 data root; AG1000G_ROOT points elsewhere on another host.
+AG3 = os.environ.get("AG1000G_ROOT", "/sietch_colab/data_share/Ag1000G/Ag3.0")
+ZARR_PATH = os.path.join(AG3, "vcf/phased_vcf/AgamP3.phased.zarr")
 # Canonical accessibility bitmask (boolean ndarray, 1-based offset).
 # The sibling singer-test/*.mask.bed files are the inaccessible complement of
 # this array and have inverted polarity -- do not use them as accessibility input.
-MASK_NPZ = "/sietch_colab/data_share/Ag1000G/Ag3.0/args_trees/singer/agp3.is_accessible.txt.npz"
+MASK_NPZ = os.path.join(AG3, "args_trees/singer/agp3.is_accessible.txt.npz")
 CHROM = "3R"
 N_DIP_PER_POP = 100
 WINDOW_SIZE = 100_000

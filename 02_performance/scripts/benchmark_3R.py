@@ -36,7 +36,9 @@ STRESS_TEST = os.path.join(PG_GPU_ROOT, "debug", "stress_test_ag1000g.py")
 STRESS_CACHE = f"{OUT_DIR_CACHE}/stress_test_3R_results.txt"
 
 # LD subset benchmark configuration
-ZARR_PATH = "/sietch_colab/data_share/Ag1000G/Ag3.0/vcf/phased_vcf/AgamP3.phased.zarr"
+# Ag1000G Ag3.0 data root; AG1000G_ROOT points elsewhere on another host.
+AG3 = os.environ.get("AG1000G_ROOT", "/sietch_colab/data_share/Ag1000G/Ag3.0")
+ZARR_PATH = os.path.join(AG3, "vcf/phased_vcf/AgamP3.phased.zarr")
 CHROM = "3R"
 N_LD_SNPS = 10_000
 N_DIP_PER_POP = 100  # mirrors stress_test_ag1000g.py
@@ -195,8 +197,15 @@ def main():
         print(f"Using cached results from {STRESS_CACHE}")
     except FileNotFoundError:
         print(f"Running {STRESS_TEST} (about 30 min on full Ag1000G 3R)...")
+        # The stress test names poppy's store in its own ZARR_PATH line; run
+        # a copy that reads this script's ZARR_PATH, so AG1000G_ROOT holds.
+        src = open(STRESS_TEST).read()
+        line = next(ln for ln in src.splitlines() if ln.startswith("ZARR_PATH = "))
+        stress_copy = os.path.join(OUT_DIR_CACHE, "stress_test_ag1000g.py")
+        with open(stress_copy, "w") as f:
+            f.write(src.replace(line, f"ZARR_PATH = {ZARR_PATH!r}", 1))
         result = subprocess.run(
-            [sys.executable, STRESS_TEST],
+            [sys.executable, os.path.abspath(stress_copy)],
             capture_output=True, text=True, cwd=PG_GPU_ROOT)
         text = result.stdout
         if result.returncode != 0:

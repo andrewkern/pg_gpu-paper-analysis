@@ -31,3 +31,4 @@ CLAUDE.md
 *.fdb_latexmk
 *.synctex.gz
 *.toc
+02_performance/cache/stress_test_ag1000g.py

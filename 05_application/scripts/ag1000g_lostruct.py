@@ -18,6 +18,7 @@ Produces:
   - figures/ag1000g_lostruct.pdf
 """
 
+import os
 import time
 import numpy as np
 import pandas as pd
@@ -35,8 +36,10 @@ from pg_gpu.accessible import AccessibleMask
 OUT_DIR_FIG = "05_application/figures"
 OUT_DIR_TBL = "05_application/tables"
 
-ZARR_PATH = "/sietch_colab/data_share/Ag1000G/Ag3.0/vcf/phased_vcf/AgamP3.phased.zarr"
-MASK_NPZ = "/sietch_colab/data_share/Ag1000G/Ag3.0/args_trees/singer/agp3.is_accessible.txt.npz"
+# Ag1000G Ag3.0 data root; AG1000G_ROOT points elsewhere on another host.
+AG3 = os.environ.get("AG1000G_ROOT", "/sietch_colab/data_share/Ag1000G/Ag3.0")
+ZARR_PATH = os.path.join(AG3, "vcf/phased_vcf/AgamP3.phased.zarr")
+MASK_NPZ = os.path.join(AG3, "args_trees/singer/agp3.is_accessible.txt.npz")
 POP_JSON = "05_application/tables/population_assignments.json"
 POPULATION = "west_africa"
 CHROM = "3R"

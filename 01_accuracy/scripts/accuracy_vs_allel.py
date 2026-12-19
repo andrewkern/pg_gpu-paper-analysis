@@ -9,6 +9,7 @@ Produces:
   - figures/accuracy_vs_allel.pdf
 """
 
+import os
 import time
 import numpy as np
 import pandas as pd
@@ -29,7 +30,9 @@ from pg_gpu.zarr_io import read_genotypes
 OUT_DIR_FIG = "01_accuracy/figures"
 OUT_DIR_TBL = "01_accuracy/tables"
 
-ZARR_PATH = "/sietch_colab/data_share/Ag1000G/Ag3.0/ag1000g.unphased.3L.zarr"
+# Ag1000G Ag3.0 data root; AG1000G_ROOT points elsewhere on another host.
+AG3 = os.environ.get("AG1000G_ROOT", "/sietch_colab/data_share/Ag1000G/Ag3.0")
+ZARR_PATH = os.path.join(AG3, "ag1000g.unphased.3L.zarr")
 REGION = "3L:1000000-5000000"
 N_DIP = 100
 

@@ -7,13 +7,16 @@ Outputs:
   - tables/population_assignments.json
 """
 
+import os
 import json
 import numpy as np
 import pandas as pd
 import zarr
 
-META_PATH = "/sietch_colab/data_share/Ag1000G/Ag3.0/args_trees/gamb.meta.tsinfer.csv"
-ZARR_PATH = "/sietch_colab/data_share/Ag1000G/Ag3.0/vcf/phased_vcf/AgamP3.phased.zarr"
+# Ag1000G Ag3.0 data root; AG1000G_ROOT points elsewhere on another host.
+AG3 = os.environ.get("AG1000G_ROOT", "/sietch_colab/data_share/Ag1000G/Ag3.0")
+META_PATH = os.path.join(AG3, "args_trees/gamb.meta.tsinfer.csv")
+ZARR_PATH = os.path.join(AG3, "vcf/phased_vcf/AgamP3.phased.zarr")
 OUT_PATH = "05_application/tables/population_assignments.json"
 
 WEST = ['Burkina Faso', 'Mali', 'Guinea', 'Ghana', 'Guinea-Bissau', 'Gambia']
