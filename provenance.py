@@ -4,12 +4,15 @@ Record the software and hardware that a pipeline run used.
 
 Run inside the pg_gpu pixi env with the GPU the run will use visible
 (``make provenance`` does both). Writes ``provenance.json`` at the repo
-root, which is committed with the regenerated figures and tables so
-each set of results names the pg_gpu release, GPU, driver and CUDA
-versions that made it.
+root, or the path given as the first argument, which is committed with
+the regenerated figures and tables so each set of results names the
+pg_gpu release, GPU, driver and CUDA versions that made it. The host's
+load average is recorded too: CPU baselines such as scikit-allel and
+PLINK slow down on a busy host, which changes every reported speedup.
 """
 
 import json
+import os
 import platform
 import subprocess
 import sys
@@ -41,6 +44,8 @@ def main():
     record = {
         "date_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "host": platform.node(),
+        "load_average_1_5_15min": [round(x, 1) for x in os.getloadavg()],
+        "cpu_count": os.cpu_count(),
         "pg_gpu": {
             "version": pg_gpu.__version__,
             "commit": git("rev-parse", "HEAD", cwd=pg_root),
@@ -64,7 +69,7 @@ def main():
             "pci_bus_id": device.pci_bus_id,
         },
     }
-    out = repo_root / "provenance.json"
+    out = Path(sys.argv[1]) if len(sys.argv) > 1 else repo_root / "provenance.json"
     out.write_text(json.dumps(record, indent=2) + "\n")
     print(json.dumps(record, indent=2))
 
