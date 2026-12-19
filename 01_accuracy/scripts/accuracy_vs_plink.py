@@ -248,26 +248,36 @@ def main():
                 print(f"  PC{pc+1}: |corr| = {corr:.6f}")
 
             # Make PCA comparison figure
-            sns.set_theme(style="whitegrid", context="paper", font_scale=1.1)
-            fig, axes = plt.subplots(1, 2, figsize=(10, 4.5))
+            # No grid and no legend: each cluster carries a direct label.
+            sns.set_theme(style="ticks", context="paper", font_scale=1.3)
+            fig, axes = plt.subplots(1, 2, figsize=(7.2, 3.4))
 
             n_ind = pg_coords.shape[0]
             pops = np.array(["pop1"] * (n_ind // 2) + ["pop2"] * (n_ind // 2))
-            colors = {"pop1": "#2ecc71", "pop2": "#e74c3c"}
+            # Okabe-Ito blue and orange: safe for all common colour-vision
+            # deficiencies, and they differ in lightness, so they also
+            # separate in a gray-scale print.
+            colors = {"pop1": "#0072B2", "pop2": "#E69F00"}
 
             for ax, coords, title in [(axes[0], pg_coords, "pg_gpu"),
                                        (axes[1], plink_aligned, "PLINK2")]:
+                x, y = coords[:, 0], coords[:, 1]
                 for pop in ["pop1", "pop2"]:
                     mask = pops == pop
-                    ax.scatter(coords[mask, 0], coords[mask, 1],
-                               c=colors[pop], label=pop, s=10, alpha=0.6)
+                    ax.scatter(x[mask], y[mask], color=colors[pop],
+                               s=16, alpha=0.7, linewidths=0)
+                    # Label each cluster above its highest point. Near-black
+                    # text, because orange text on white is hard to read.
+                    ax.annotate(pop, xy=(np.median(x[mask]), y[mask].max()),
+                                xytext=(0, 5), textcoords="offset points",
+                                ha="center", va="bottom", color="#1a1a1a")
                 ax.set_xlabel("PC1")
                 ax.set_ylabel("PC2")
-                ax.set_title(title)
-                ax.legend(fontsize=9)
+                ax.set_title(title, loc="left")
+                ax.margins(y=0.15)
+                sns.despine(ax=ax, offset=4, trim=True)
 
-            fig.suptitle("PCA comparison: pg_gpu vs PLINK2", y=1.02)
-            plt.tight_layout()
+            fig.tight_layout(w_pad=2.0)
             fig.savefig(f"{OUT_DIR_FIG}/accuracy_vs_plink_pca.pdf",
                         bbox_inches='tight')
             print(f"  Figure saved to {OUT_DIR_FIG}/accuracy_vs_plink_pca.pdf")
