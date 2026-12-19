@@ -21,6 +21,7 @@
 # Knobs
 # -----
 #   CUDA=N                 GPU index for pg_gpu (default 0)
+#   PROVENANCE_OUT=path    where make provenance writes (default provenance.json)
 #   PIXI_MANIFEST=path     pg_gpu's pixi.toml (default: the v0.2.0 worktree,
 #                          /home/adkern/pg_gpu-v0.2.0/pixi.toml, so a run uses the
 #                          released pg_gpu whatever branch ~/pg_gpu has checked out)
@@ -114,8 +115,10 @@ all: provenance 01_accuracy 02_performance 03_scaling 05_application 06_simulate
 
 # Each full run records what made its results. It uses the same pixi
 # env and GPU as the scripts.
+PROVENANCE_OUT ?= provenance.json
+
 provenance:
-	$(PIXI_PY) provenance.py
+	$(PIXI_PY) provenance.py $(PROVENANCE_OUT)
 
 # Caches that hold pg_gpu results. A script that finds one skips the
 # pg_gpu computation, so a run against a new pg_gpu must delete them
