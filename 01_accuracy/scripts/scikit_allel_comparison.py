@@ -33,6 +33,7 @@ Usage
     python 01_accuracy/scripts/scikit_allel_comparison.py --no-plot
 """
 
+import os
 import argparse
 import time
 from pathlib import Path
@@ -52,7 +53,8 @@ from pg_gpu.windowed_analysis import windowed_analysis
 # Data fixtures live with the upstream pg_gpu repo. The full
 # X-chromosome (~25 Mb, 5.3M variants) is the default; --small picks
 # a 4 Mb subset for fast iteration during development.
-DATA_DIR = Path("/home/adkern/pg_gpu/examples/data")
+# pg_gpu's example data; PG_GPU_EXAMPLES_DATA points elsewhere on another host.
+DATA_DIR = Path(os.environ.get("PG_GPU_EXAMPLES_DATA", "/home/adkern/pg_gpu/examples/data"))
 ZARR_FULL = DATA_DIR / "gamb.X.phased.n100.zarr"
 ZARR_SMALL = DATA_DIR / "gamb.X.8-12Mb.n100.derived.zarr"
 

@@ -21,6 +21,7 @@ Usage:
     (and the same for 3 and 4)
 """
 
+import io
 import sys
 import time
 import pickle
@@ -69,6 +70,22 @@ MUT_RATE = 1e-7
 SEED = 42
 
 
+def _write_single_alt_vcf(ts, path, **kwargs):
+    """Write ts as a VCF that keeps only sites with one ALT allele.
+
+    moments skips every site with more than one ALT allele, while pg_gpu
+    keeps a site whose present alleles are any two (for example REF and
+    the second ALT). Keeping only one-ALT sites gives both libraries the
+    same site set, so the comparison measures the computation alone.
+    """
+    buf = io.StringIO()
+    ts.write_vcf(buf, **kwargs)
+    with open(path, "w") as f:
+        for line in buf.getvalue().splitlines(keepends=True):
+            if line.startswith("#") or "," not in line.split("\t", 5)[4]:
+                f.write(line)
+
+
 def simulate_data(n_pops):
     """Simulate an N-population tree and write VCF + pop file."""
     CACHE_DIR.mkdir(exist_ok=True)
@@ -100,8 +117,7 @@ def simulate_data(n_pops):
         random_seed=SEED)
     ts = msprime.sim_mutations(ts, rate=MUT_RATE, random_seed=SEED)
 
-    with open(vcf_path, 'w') as f:
-        ts.write_vcf(f, allow_position_zero=True)
+    _write_single_alt_vcf(ts, vcf_path, allow_position_zero=True)
 
     with open(pop_path, 'w') as f:
         f.write("sample\tpop\n")
@@ -139,29 +155,20 @@ def run_moments(vcf_path, pop_path, pops, n_pops, use_cache=True):
 
 
 def run_pg_gpu(vcf_path, pop_path, pops):
-    """Run pg_gpu LD computation (VCF pre-loaded, only GPU time measured)."""
-    import cupy as cp
-    from pg_gpu.haplotype_matrix import HaplotypeMatrix
+    """Run pg_gpu LD computation from the VCF, timed as moments is.
 
-    hm = HaplotypeMatrix.from_vcf(vcf_path, phased=True)
-    hm.load_pop_file(pop_path, pops=pops)
-    # Sites whose present alleles are exactly 0 and 1, which PLINK, VCF
-    # export, scikit-allel and moments assume. restrict_to_biallelic would
-    # also keep a two-allele site coded 0/2 or 1/2.
-    h = cp.asarray(hm.haplotypes)
-    keep = (h <= 1).all(axis=0) & (h == 0).any(axis=0) & (h == 1).any(axis=0)
-    hm = hm.filter(variants=cp.asnumpy(keep), drop_all_missing=False)
-    hm.transfer_to_gpu()
+    Both tools read the same VCF, population file and bins, and each time
+    covers reading the VCF and computing the statistics. One untimed call
+    first excludes the one-time CUDA start-up and kernel compilation.
+    """
+    def run():
+        return compute_ld_statistics(
+            str(vcf_path), pop_file=str(pop_path), pops=pops,
+            bp_bins=BP_BINS, use_genotypes=False, report=False)
 
-    # Warmup
-    _ = compute_ld_statistics(
-        pops=pops, bp_bins=BP_BINS, report=False,
-        haplotype_matrix=hm, use_genotypes=False)
-
+    run()
     t0 = time.time()
-    gpu_stats = compute_ld_statistics(
-        pops=pops, bp_bins=BP_BINS, report=False,
-        haplotype_matrix=hm, use_genotypes=False)
+    gpu_stats = run()
     elapsed = time.time() - t0
 
     print(f"  pg_gpu: computed in {elapsed:.3f}s")
