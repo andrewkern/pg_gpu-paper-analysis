@@ -32,3 +32,6 @@ CLAUDE.md
 *.synctex.gz
 *.toc
 02_performance/cache/stress_test_ag1000g.py
+
+# Tree sequences that tskit_comparison.py simulates and reuses
+02_performance/data/
