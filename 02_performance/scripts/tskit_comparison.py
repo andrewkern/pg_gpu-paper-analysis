@@ -13,7 +13,9 @@ simulates a two-population tree sequence, then times on the same host:
 
 Both tools compute the same quantities, as raw sums where tskit is asked
 for span_normalise=False, and the relative difference of every value is
-recorded (for the one-population SFS, over the classes where the
+recorded (for Tajima's D, against a float64 evaluation of tskit's own
+formula, because tskit's value overflows for large samples; for the
+one-population SFS, over the classes where the
 population segregates; tskit also counts sites fixed in it; for r^2,
 over pairs of different sites). Each time is
 the median of N_REPS calls.
@@ -64,6 +66,21 @@ def simulate(n_hap):
     os.makedirs(TS_DIR, exist_ok=True)
     ts.dump(path)
     return ts
+
+
+def tajimas_d_float64(pi, S, n):
+    """Tajima's D from pi, segregating sites and n, all in float64.
+
+    The formula of tskit's TreeSequence.Tajimas_D. tskit evaluates it with
+    the sample size as uint32, so 9 n (n - 1) wraps for n above 21,845 and
+    its D is wrong there; this is the reference pg_gpu is compared with.
+    """
+    n = float(n)
+    k = np.arange(1, int(n))
+    h, g = np.sum(1.0 / k), np.sum(1.0 / k**2)
+    a = (n + 1) / (3 * (n - 1) * h) - 1 / h**2
+    b = 2 * (n**2 + n + 3) / (9 * n * (n - 1)) - (n + 2) / (h * n) + g / h**2
+    return (pi - S / h) / np.sqrt(a * S + (b / (h**2 + g)) * S * (S - 1))
 
 
 def median_time(fn, sync=None, warmup=False):
@@ -177,6 +194,16 @@ def run_size(n_hap):
         t_pg, v_pg = median_time(pg_fn, sync=sync, warmup=True)
         a = np.ravel(np.asarray(v_ts, dtype=float))
         b = np.ravel(to_np(v_pg).astype(float))
+        note = ""
+        if name == "tajimas_d":
+            ref = tajimas_d_float64(
+                float(np.ravel(ts.diversity([A], mode="site", span_normalise=False))[0]),
+                float(np.ravel(ts.segregating_sites([A], mode="site", span_normalise=False))[0]),
+                len(A))
+            if abs(a[0] - ref) > 1e-9 * abs(ref):
+                note = (f"tskit's Tajimas_D is {a[0]:.6g}, not {ref:.6g}: it computes "
+                        f"9 n (n - 1) in uint32, which wraps for n = {len(A):,}")
+            a = np.array([ref])
         if name == "sfs":
             # Sites that vary only in B are fixed in A: tskit counts them in
             # A's end classes (0 and n), and pg_gpu leaves fixed classes
@@ -200,13 +227,13 @@ def run_size(n_hap):
         rows.append({"n_haplotypes": n_hap, "n_sites": ts.num_sites,
                      "n_trees": ts.num_trees, "statistic": name,
                      "tskit_s": t_ts, "pg_gpu_s": t_pg, "max_rel_diff": rel,
-                     "max_abs_diff": absd})
+                     "max_abs_diff": absd, "note": note})
         print(f"  {name:22s} tskit {t_ts:8.4f}s  pg_gpu {t_pg:8.4f}s  "
-              f"rel diff {rel:.1e}", flush=True)
+              f"rel diff {rel:.1e}  {note}", flush=True)
     rows.append({"n_haplotypes": n_hap, "n_sites": ts.num_sites,
                  "n_trees": ts.num_trees, "statistic": "from_ts + transfer",
                  "tskit_s": np.nan, "pg_gpu_s": t_conv, "max_rel_diff": np.nan,
-                 "max_abs_diff": np.nan})
+                 "max_abs_diff": np.nan, "note": ""})
     del hm
     cp.get_default_memory_pool().free_all_blocks()
     return rows
