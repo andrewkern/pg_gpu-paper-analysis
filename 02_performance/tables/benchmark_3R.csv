@@ -23,7 +23,6 @@ divergence.dxy,0.303,10.806,35.7
 divergence.fst_nei,0.316,,
 divergence.da,0.306,,
 divergence.pbs,0.477,,
-sfs.sfs,0.159,5.133,32.3
 sfs.sfs_folded,0.153,5.513,36.1
 sfs.joint_sfs,0.305,10.242,33.6
 selection.garud_h,0.175,0.539,3.1
@@ -41,4 +40,4 @@ ld_statistics.zns,0.016,,
 ld_statistics.omega,0.005,,
 distance_stats.pairwise_diffs,0.451,,
 distance_stats.dist_var,0.451,,
-ld.rogers_huff_r (10k SNPs),0.025099279824644327,16.08068737294525,640.6832182155299
+ld.rogers_huff_r (10k SNPs),0.0250992798246443,16.08068737294525,640.6832182155299

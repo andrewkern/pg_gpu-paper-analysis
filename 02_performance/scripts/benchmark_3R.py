@@ -9,8 +9,12 @@ Produces:
   - tables/benchmark_3R.csv
   - figures/benchmark_speedups.pdf
   - figures/benchmark_walltimes.pdf
+
+With --replot, rebuilds the two figures (and the deduplicated table) from
+the committed tables/benchmark_3R.csv without timing anything.
 """
 
+import argparse
 import importlib.util
 import os
 import subprocess
@@ -189,7 +193,8 @@ def make_walltime_figure(df, outpath):
     print(f"Figure saved to {outpath}")
 
 
-def main():
+def run_benchmarks():
+    """Time pg_gpu against scikit-allel, or read the cached timings."""
     os.makedirs(OUT_DIR_CACHE, exist_ok=True)
     try:
         with open(STRESS_CACHE) as f:
@@ -208,10 +213,13 @@ def main():
             [sys.executable, os.path.abspath(stress_copy)],
             capture_output=True, text=True, cwd=PG_GPU_ROOT)
         text = result.stdout
+        # The stress test exits 1 when any benchmark fails, and one is
+        # expected to (randomized_pca runs out of GPU memory on the full
+        # arm); the other results are still valid, so cache them anyway.
         if result.returncode != 0:
             print(f"Warning: stress test exited with code {result.returncode}")
             print(result.stderr[-500:] if result.stderr else "")
-        else:
+        if text.strip():
             with open(STRESS_CACHE, 'w') as f:
                 f.write(text)
             print(f"Stress test output cached at {STRESS_CACHE}")
@@ -230,9 +238,23 @@ def main():
         ld_df = pd.DataFrame([ld_row])
         ld_df.to_csv(LD_CACHE, index=False)
         print(f"LD bench cached at {LD_CACHE}")
-    df = pd.concat([df, ld_df], ignore_index=True)
+    return pd.concat([df, ld_df], ignore_index=True)
 
-    df.to_csv(f"{OUT_DIR_TBL}/benchmark_3R.csv", index=False)
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
+    parser.add_argument("--replot", action="store_true",
+                        help="rebuild the figures from tables/benchmark_3R.csv "
+                             "without timing anything")
+    args = parser.parse_args()
+
+    table = f"{OUT_DIR_TBL}/benchmark_3R.csv"
+    df = pd.read_csv(table) if args.replot else run_benchmarks()
+    # The stress test times sfs.sfs twice with the same call; keep one row
+    # per statistic so it is neither drawn nor counted twice.
+    df = df.drop_duplicates("statistic", keep="first").reset_index(drop=True)
+
+    df.to_csv(table, index=False)
     print(f"\n{len(df)} statistics benchmarked")
     print(df.to_string(index=False))
 

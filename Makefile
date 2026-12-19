@@ -71,6 +71,7 @@ endef
                     01_accuracy/four_pop_ld_demo \
                     01_accuracy/moments_ld_decay_comparison \
         02_performance 02_performance/benchmark_3R \
+                       02_performance/benchmark_3R_replot \
                        02_performance/benchmark_simulated \
         03_scaling 03_scaling/scaling_samples_variants \
         05_application 05_application/build_populations \
@@ -197,6 +198,10 @@ clean-caches:
 
 02_performance/benchmark_3R:
 	$(call timed,$(PIXI_PY) 02_performance/scripts/benchmark_3R.py)
+
+# Rebuild the 3R table and figures from the committed table, timing nothing.
+02_performance/benchmark_3R_replot:
+	$(call timed,$(PIXI_PY) 02_performance/scripts/benchmark_3R.py --replot)
 
 02_performance/benchmark_simulated:
 	$(call timed,$(PIXI_PY) 02_performance/scripts/benchmark_simulated.py)
