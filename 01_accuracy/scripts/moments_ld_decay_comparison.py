@@ -61,6 +61,8 @@ SAMPLE_SIZE = 10  # diploid individuals per population
 DATA_DIR = "01_accuracy/tables/moments_ld_decay_comparison_data"
 FIG_DIR = "01_accuracy/figures"
 R_BINS = np.array([0, 1e-6, 2e-6, 5e-6, 1e-5, 2e-5, 5e-5, 1e-4, 2e-4, 5e-4, 1e-3])
+PERTURB_SEED = 7  # seed of the one perturbed starting point both fits share
+BOOTSTRAP_SEED = 3  # seed of the bootstrap resampling, the same for both parsers
 
 
 def demographic_model():
@@ -275,6 +277,10 @@ def main():
 
     # Step 3: Bootstrap means and variance-covariance
     print(f"\nBootstrapping {NUM_REPS} replicates ...")
+    # bootstrap_data resamples replicates from numpy's global generator, so
+    # the covariances, and the fit, depend on its state. Each parser's data
+    # are bootstrapped from the same seed.
+    np.random.seed(BOOTSTRAP_SEED)
     mv = moments.LD.Parsing.bootstrap_data(ld_stats_gpu)
     all_boot = moments.LD.Parsing.get_bootstrap_sets(
         ld_stats_gpu, remove_norm_stats=False)
@@ -283,9 +289,11 @@ def main():
     print("\nRunning demographic inference (pg_gpu data) ...")
     demo_func = moments.LD.Demographics2D.split_mig
 
-    # Initial guess: [nu0, nu1, T, m, Ne]
-    p_guess = [0.1, 2, 0.075, 2, 10000]
-    p_guess = moments.LD.Util.perturb_params(p_guess, fold=0.1)
+    # Initial guess: [nu0, nu1, T, m, Ne], perturbed once from a fixed seed.
+    # Both fits start from this same point, so any difference between them
+    # comes from the parsed statistics and not from where the optimizer began.
+    np.random.seed(PERTURB_SEED)
+    p_guess = moments.LD.Util.perturb_params([0.1, 2, 0.075, 2, 10000], fold=0.1)
 
     t0 = time.time()
     opt_params, LL = moments.LD.Inference.optimize_log_lbfgsb(
@@ -298,12 +306,11 @@ def main():
     opt_params_moments = None
     if ld_stats_moments is not None:
         print("\nRunning demographic inference (moments data) ...")
+        np.random.seed(BOOTSTRAP_SEED)
         mv_mom = moments.LD.Parsing.bootstrap_data(ld_stats_moments)
-        p_guess_mom = moments.LD.Util.perturb_params(
-            [0.1, 2, 0.075, 2, 10000], fold=0.1)
         t0 = time.time()
         opt_params_moments, LL_mom = moments.LD.Inference.optimize_log_lbfgsb(
-            p_guess_mom, [mv_mom["means"], mv_mom["varcovs"]],
+            p_guess, [mv_mom["means"], mv_mom["varcovs"]],
             [demo_func], rs=R_BINS,
         )
         t_inf_mom = time.time() - t0

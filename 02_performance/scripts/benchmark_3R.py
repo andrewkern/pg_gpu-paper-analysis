@@ -182,7 +182,7 @@ def make_speedup_figure(df, outpath):
     ax.set_xticklabels([f"{t:g}x" for t in ticks])
     ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
     ax.set_xlim(min(0.8, speedups.min() / 1.3), speedups.max() * 1.6)
-    ax.set_xlabel('Speedup (pg_gpu / scikit-allel)')
+    ax.set_xlabel('Speedup (scikit-allel time / pg_gpu time)')
     ax.set_title('pg_gpu speedup on Ag1000G 3R', loc='left')
     ax.axvline(1, color='0.3', linewidth=0.8, zorder=0)
     ax.axvline(10, color='0.4', linestyle=':', linewidth=1, zorder=0)

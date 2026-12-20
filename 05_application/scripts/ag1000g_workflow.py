@@ -34,7 +34,6 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpec
-from scipy.ndimage import uniform_filter1d
 import seaborn as sns
 
 OUT_DIR_FIG = "05_application/figures"
@@ -260,8 +259,10 @@ def make_figure(data, timing_df):
     def scan_panel(row, x, y, title, ylabel, color, hline=None):
         ax = fig.add_subplot(gs[row, 0])
         ax.plot(x, y, color=color, alpha=0.15, linewidth=0.4)
-        y_smooth = uniform_filter1d(np.where(np.isfinite(y), y, 0.0),
-                                    size=smooth, mode='nearest')
+        # A centred moving mean over the windows that have a value. A NaN
+        # window is skipped, not read as 0, which would pull the line toward
+        # 0; with fewer than 3 values in reach the line has a gap.
+        y_smooth = pd.Series(y).rolling(smooth, center=True, min_periods=3).mean().to_numpy()
         ax.plot(x, y_smooth, color=color, alpha=0.9, linewidth=0.8)
         ax.set_ylabel(ylabel, fontsize=9)
         ax.set_title(title, fontsize=10, fontweight='bold', loc='left', pad=2)

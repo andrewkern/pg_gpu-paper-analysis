@@ -71,7 +71,6 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 import cupy as cp
-from scipy.ndimage import uniform_filter1d
 
 from pg_gpu import HaplotypeMatrix, windowed_analysis, sfs
 
@@ -248,7 +247,13 @@ def run_one_pass_scan(stream, populations):
                                          window_size=GARUD_SCALE_BP,
                                          step_size=GARUD_SCALE_BP,
                                          statistics=GARUD_STATS,
-                                         populations=[f"{p}_g"])
+                                         populations=[f"{p}_g"],
+                                         # The store writes a site with more than two
+                                         # alleles as missing in every sample, so in
+                                         # 'include' mode no haplotype is complete and
+                                         # Garud's H is NaN in every window. 'exclude'
+                                         # drops those sites; they carry no calls.
+                                         missing_data="exclude")
                      for p in populations]
         gdf = g_per_pop[0][["chrom", "start", "end", "center"]].copy()
         for i, p in enumerate(populations):
@@ -511,8 +516,11 @@ SMOOTH_WINDOWS = 5  # adjacent windows averaged for the bold smoothed trace
 
 
 def _smooth(y):
-    return uniform_filter1d(np.where(np.isfinite(y), y, 0.0),
-                            size=SMOOTH_WINDOWS, mode="nearest")
+    """Centred moving mean over the windows that have a value. A NaN
+    window is skipped, not read as 0, which would pull the line toward 0
+    (or draw an all-NaN series as a flat line at 0); with fewer than 3
+    values in reach the line has a gap."""
+    return pd.Series(y).rolling(SMOOTH_WINDOWS, center=True, min_periods=3).mean().to_numpy()
 
 
 def _scan_panel(ax, x_mb, series, ylabel, title, hline=None, legend=False):
@@ -683,7 +691,7 @@ def plot_composite(df_main, garud_df, joint, ld_r2, r2_mat, hm_pos, n_hm_haps,
     cb.ax.tick_params(labelsize=7)
 
     _draw_ld_decay(fig.add_subplot(right_gs[1, 0]), ld_r2, n_ld_sub,
-                   title_size=11, title=r"LD decay ($\sigma_d^2$)")
+                   title_size=11, title=r"LD decay (mean $r^2$)")
     _draw_r2_heatmap(fig.add_subplot(right_gs[2, 0]), r2_mat, hm_pos, chrom,
                      ld_region, n_hm_haps, with_inset=True, title_size=11,
                      title="LD heatmap")
