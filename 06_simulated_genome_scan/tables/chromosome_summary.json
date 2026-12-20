@@ -1,12 +1,12 @@
 {
   "timing_s": {
-    "open_store": 0.3130137147381902,
-    "one_pass_scan": 1310.8943323632702,
-    "one_pass_scan_waiting_for_data": 701.4517615009099,
-    "one_pass_scan_computing": 609.3444678029045,
-    "ld_decay": 76.40532266907394,
-    "ld_heatmap": 1.1992657287046313,
-    "total": 1389.0750093907118
+    "open_store": 0.3108880538493395,
+    "one_pass_scan": 1321.3537080148235,
+    "one_pass_scan_waiting_for_data": 710.4916895939969,
+    "one_pass_scan_computing": 610.7607136415318,
+    "ld_decay": 73.43367262091488,
+    "ld_heatmap": 0.8156341938301921,
+    "total": 1396.277014517691
   },
   "chromosome": "15",
   "chromosome_length": 101991175,
