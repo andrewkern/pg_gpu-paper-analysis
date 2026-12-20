@@ -25,6 +25,7 @@ and is not in the default pg_gpu pixi environment. Run inside the
 
 import os
 import gzip
+import io
 import numpy as np
 import matplotlib.pyplot as plt
 import msprime
@@ -33,9 +34,15 @@ import demesdraw
 import moments
 import moments.LD
 import logging
+import multiprocessing
+import pickle
 import sys
 from collections import OrderedDict
 from math import ceil
+
+import pandas as pd
+import threadpoolctl
+import yaml
 
 import pg_gpu.moments_ld
 
@@ -59,6 +66,7 @@ SAMPLE_POPS = ["deme0", "deme1", "deme2"]
 # optimization options, and the Godambe-SE summary. Lives under tables/
 # because none of these are figures; the two figures land in FIG_DIR.
 DATA_DIR = "01_accuracy/tables/moments_3pop_integration_demo"
+TABLES_DIR = "01_accuracy/tables"
 FIG_DIR = "01_accuracy/figures"
 R_BINS = np.array([0, 1e-7, 5e-7, 1e-6, 5e-6, 1e-5, 5e-5, 1e-4, 5e-4])
 
@@ -89,7 +97,14 @@ def simulate_data(demographic_model, vcf_dir):
         population_names = [pop.metadata["name"] for pop in ts.populations()]
         individual_populations = [population_names[ind.population] for ind in ts.individuals()]
         individual_names = [f"{pop}{i}" for i, pop in enumerate(individual_populations)]
-        ts.write_vcf(gzip.open(vcf, "wt"), individual_names=individual_names, position_transform="legacy")
+        # Keep only sites with one ALT allele. moments skips every site with
+        # more than one ALT allele, while pg_gpu keeps a site whose present
+        # alleles are any two; one-ALT sites give both parsers the same sites.
+        buf = io.StringIO()
+        ts.write_vcf(buf, individual_names=individual_names, position_transform="legacy")
+        with gzip.open(vcf, "wt") as out:
+            out.writelines(line for line in buf.getvalue().splitlines(keepends=True)
+                           if line.startswith("#") or "," not in line.split("\t", 5)[4])
 
     # write samples file
     with open(samples_path, "w") as handle:
@@ -211,6 +226,121 @@ constraints:
 
 # ── Usage ──────────────────────────────────────────────────────
 
+# ── Parsing with moments, fitting, and the comparison ──────────
+
+PARSE_PROCS = 48     # processes for the native moments parser (single-threaded each)
+PERTURB = 0.5        # fold by which the start is perturbed away from the true model
+PERTURB_SEED = 11    # seed of that perturbation; both fits use the same start
+BOOTSTRAP_SEED = 5   # seed of the bootstrap resampling, the same for both parsers
+
+
+def _native_one(vcf, map_path, samples_path):
+    with threadpoolctl.threadpool_limits(1):
+        return vcf, moments.LD.Parsing.compute_ld_statistics(
+            vcf, rec_map_file=map_path, pop_file=samples_path,
+            pops=SAMPLE_POPS, r_bins=R_BINS, report=False,
+        )
+
+
+def native_ld_statistics(vcf_paths, map_path, samples_path):
+    """Parse every replicate with moments' own parser, in parallel, cached
+    in DATA_DIR: at about a minute per replicate this is the slow step."""
+    cache = os.path.join(DATA_DIR, "ld_stats_moments.pkl")
+    if os.path.exists(cache):
+        with open(cache, "rb") as handle:
+            return pickle.load(handle)
+    with multiprocessing.get_context("fork").Pool(PARSE_PROCS) as pool:
+        parsed = dict(pool.starmap(_native_one, [(v, map_path, samples_path) for v in vcf_paths]))
+    stats = {vcf: parsed[vcf] for vcf in vcf_paths}
+    with open(cache, "wb") as handle:
+        pickle.dump(stats, handle)
+    return stats
+
+
+def fit_model(ld_stats, parser, true_yaml_path, optim_options_path):
+    """Bootstrap the parsed statistics, fit the model and estimate standard
+    errors. Returns the bootstrap means, varcovs and statistic names, and
+    the paths of the fitted model and of its parameter table."""
+    # bootstrap_data, get_bootstrap_sets and the perturbation all draw from
+    # numpy's global generator. Reseeding before each gives both parsers' fits
+    # the same resampling and the same start, so they differ only by the
+    # parsed statistics.
+    np.random.seed(BOOTSTRAP_SEED)
+    mv = moments.LD.Parsing.bootstrap_data(ld_stats)
+    means, varcovs, stats = moments.LD.Inference.remove_normalized_data(
+        mv["means"], mv["varcovs"], normalization=0,
+        num_pops=len(SAMPLE_POPS), statistics=mv["stats"],
+    )
+    np.random.seed(BOOTSTRAP_SEED)
+    bootstraps = moments.LD.Parsing.get_bootstrap_sets(ld_stats)
+    suffix = "" if parser == "pg_gpu" else f"_{parser}"
+    fitted_yaml_path = os.path.join(DATA_DIR, f"fitted_model{suffix}.yaml")
+    summary_path = os.path.join(DATA_DIR, f"fitted_parameters{suffix}.txt")
+    logger.info(f"Fitting the model to the {parser}-parsed statistics")
+    np.random.seed(PERTURB_SEED)
+    moments.Demes.Inference.optimize_LD(
+        true_yaml_path, optim_options_path, means, varcovs,
+        pop_ids=SAMPLE_POPS, perturb=PERTURB, rs=R_BINS,
+        normalization=SAMPLE_POPS[0], method="powell",
+        output=fitted_yaml_path, overwrite=True, verbose=True,
+    )
+    moments.Demes.Inference.uncerts_LD(
+        fitted_yaml_path, optim_options_path, means, varcovs,
+        bootstraps=bootstraps,
+        statistics=stats, pop_ids=SAMPLE_POPS, rs=R_BINS,
+        normalization=SAMPLE_POPS[0], method="GIM", output=summary_path,
+        overwrite=True,
+    )
+    return means, varcovs, stats, fitted_yaml_path, summary_path
+
+
+def _true_values(true_yaml_path, optim_options_path):
+    """Each fitted parameter's value in the generating model, read from the
+    slot that the options file maps it to."""
+    with open(true_yaml_path) as handle:
+        model = yaml.safe_load(handle)
+    with open(optim_options_path) as handle:
+        options = yaml.safe_load(handle)
+    demes_by_name = {d["name"]: d for d in model["demes"]}
+    truth = {}
+    for param in options["parameters"]:
+        slot = param["values"][0]
+        if "demes" in slot:
+            (deme, spec), = slot["demes"].items()
+            (epoch, field), = spec["epochs"].items()
+            truth[param["name"]] = demes_by_name[deme]["epochs"][epoch][field]
+        else:
+            (index, field), = slot["migrations"].items()
+            truth[param["name"]] = model["migrations"][index][field]
+    return truth
+
+
+def write_comparison(fits, ld_stats, ld_stats_moments, true_yaml_path, optim_options_path):
+    """One row per parameter: the true value, and each parser's estimate
+    and standard error; plus the largest difference between the two
+    parsers' statistics, relative to the largest value in its bin (an
+    entry near zero in a bin of large values makes the element-wise ratio
+    meaningless)."""
+    truth = _true_values(true_yaml_path, optim_options_path)
+    table = pd.DataFrame({"param": list(truth), "true_value": list(truth.values())})
+    for parser, fit in fits.items():
+        est = pd.read_csv(fit[4], sep="\t").rename(columns={"#param": "param"})
+        table = table.merge(est.rename(columns={"opt_value": f"{parser}_estimate",
+                                                "std_err": f"{parser}_std_err"}), on="param")
+    table["rel_diff_estimates"] = ((table.pg_gpu_estimate - table.moments_estimate).abs()
+                                   / table.moments_estimate.abs())
+    path = os.path.join(TABLES_DIR, "moments_3pop_parameter_comparison.csv")
+    table.to_csv(path, index=False)
+    worst = 0.0
+    for vcf, mom in ld_stats_moments.items():
+        for g, m in zip(ld_stats[vcf]["sums"], mom["sums"]):
+            g, m = np.asarray(g, float), np.asarray(m, float)
+            if np.any(m):
+                worst = max(worst, float(np.max(np.abs(g - m)) / np.max(np.abs(m))))
+    logger.info(f"Wrote {path}; largest difference between the parsers' statistics, relative to its bin: {worst:.2e}\n"
+                f"{table.to_string(index=False)}")
+
+
 if __name__ == "__main__":
 
     logger.info(f"Scratch output will be saved to {DATA_DIR}")
@@ -235,13 +365,13 @@ if __name__ == "__main__":
     logger.info("Simulating chunks of sequence")
     vcf_paths, map_path, samples_path = simulate_data(demes.load(true_yaml_path), vcf_path)
 
-    # ── pg_gpu drop-in replacement !!! ─────────────────────────────
+    # ── pg_gpu drop-in replacement ─────────────────────────────────
     #
-    # This is the *key* integration point: pg_gpu.moments_ld.compute_ld_statistics
-    # is a GPU-accelerated drop-in replacement for
-    # moments.LD.Parsing.compute_ld_statistics. Same arguments, same output
-    # format — just swap the import and everything downstream (bootstrapping,
-    # optimization, uncertainty estimation) works unchanged.
+    # pg_gpu.moments_ld.compute_ld_statistics takes the same arguments as
+    # moments.LD.Parsing.compute_ld_statistics and returns the same format,
+    # so bootstrapping, optimization and uncertainty estimation run unchanged
+    # on either. The data are parsed with both, and the model is fitted to
+    # each, from the same perturbed start.
     #
     logger.info("Calculating statistics across chunks with pg_gpu")
     ld_stats = {
@@ -250,59 +380,20 @@ if __name__ == "__main__":
             pops=SAMPLE_POPS, r_bins=R_BINS, report=False,
         ) for vcf in vcf_paths
     }
+    logger.info(f"Calculating statistics across chunks with moments ({PARSE_PROCS} processes)")
+    ld_stats_moments = native_ld_statistics(vcf_paths, map_path, samples_path)
 
-
-    logger.info("Bootstrapping and averaging chunks")
-    bootstrap_mean_variance = moments.LD.Parsing.bootstrap_data(ld_stats)
-    bootstrap_means, bootstrap_varcovs, bootstrap_stats = moments.LD.Inference.remove_normalized_data(
-        bootstrap_mean_variance["means"],
-        bootstrap_mean_variance["varcovs"],
-        normalization=0,
-        num_pops=len(SAMPLE_POPS),
-        statistics=bootstrap_mean_variance["stats"],
-    )
-
-
-    logger.info("Optimizing model")
-    fitted_yaml_path = os.path.join(DATA_DIR, "fitted_model.yaml")
     optim_options_path = os.path.join(DATA_DIR, "options.yaml")
-
     logger.info(f"Writing optimization options to {optim_options_path}")
     with open(optim_options_path, "w") as handle:
         handle.write(moments_optimization_options)
 
-    logger.info(f"Fitting and writing the optimized model to {fitted_yaml_path}")
-    fitted_parameters = moments.Demes.Inference.optimize_LD(
-        true_yaml_path,
-        optim_options_path,
-        bootstrap_means,
-        bootstrap_varcovs,
-        pop_ids=SAMPLE_POPS,
-        perturb=0,
-        rs=R_BINS,
-        normalization=SAMPLE_POPS[0],
-        method="powell",
-        output=fitted_yaml_path,
-        verbose=True,
-    )
+    fits = {parser: fit_model(stats, parser, true_yaml_path, optim_options_path)
+            for parser, stats in (("pg_gpu", ld_stats), ("moments", ld_stats_moments))}
+    write_comparison(fits, ld_stats, ld_stats_moments, true_yaml_path, optim_options_path)
 
-
-    logger.info("Calculating standard errors via Godambe information matrix")
-    summary_path = os.path.join(DATA_DIR, "fitted_parameters.txt")
-    bootstraps = moments.LD.Parsing.get_bootstrap_sets(ld_stats)
-    std_errors = moments.Demes.Inference.uncerts_LD(
-        fitted_yaml_path,
-        optim_options_path,
-        bootstrap_means,
-        bootstrap_varcovs,
-        bootstraps=bootstraps,
-        statistics=bootstrap_stats,
-        pop_ids=SAMPLE_POPS,
-        rs=R_BINS,
-        normalization=SAMPLE_POPS[0],
-        method="GIM",
-        output=summary_path,
-    )
+    # The fitted-curve figure shows the pg_gpu fit.
+    bootstrap_means, bootstrap_varcovs, bootstrap_stats, fitted_yaml_path, summary_path = fits["pg_gpu"]
     with open(summary_path) as handle:
         logger.info(f"Wrote estimates to {summary_path}:\n{handle.read().strip()}")
 
