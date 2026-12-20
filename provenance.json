@@ -1,29 +1,29 @@
 {
-  "date_utc": "2026-12-19T05:25:18+00:00",
-  "host": "poppy",
+  "date_utc": "2026-12-19T22:18:56+00:00",
+  "host": "n0170.talapas.uoregon.edu",
   "load_average_1_5_15min": [
-    143.0,
-    138.8,
-    142.9
+    1.5,
+    1.1,
+    0.7
   ],
-  "cpu_count": 256,
+  "cpu_count": 48,
   "pg_gpu": {
-    "version": "0.2.0",
-    "commit": "14e7796d76208ca54ce66d78f0410eaa6d4c19df",
-    "tag": "v0.2.0",
+    "version": "0.2.1.dev4+g0aef02162",
+    "commit": "0aef02162271d373f77cca8140ebb71ea39884a2",
+    "tag": null,
     "dirty": false,
-    "path": "/home/adkern/pg_gpu-v0.2.0"
+    "path": "/gpfs/projects/kernlab/adkern/pg_gpu_paper_timing/rerun_0aef021/pg_gpu"
   },
-  "analysis_commit": "819822059ea4086b02703ef079c25d14db5e1554",
+  "analysis_commit": "7a358ab1b7bd73ebee5c33f58ec9c1c0c1c011f9",
   "python": "3.14.7",
   "numpy": "2.5.2",
   "cupy": "14.2.0",
   "cuda_runtime": "12.9",
-  "cuda_driver": "12.2",
-  "nvidia_driver": "535.309.01",
+  "cuda_driver": "13.0",
+  "nvidia_driver": "580.178.04",
   "gpu": {
     "name": "NVIDIA A100 80GB PCIe",
     "memory_gib": 79.2,
-    "pci_bus_id": "0000:25:00.0"
+    "pci_bus_id": "0000:E9:00.0"
   }
 }

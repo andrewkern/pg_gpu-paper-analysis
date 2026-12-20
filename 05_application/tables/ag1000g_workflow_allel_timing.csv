@@ -1,20 +1,20 @@
 step,time_s
-load_data,116.25647523067892
-allele counts (both populations),2.8086147527210414
-haplotypes (West Africa),14.619019088335335
-windowed pi,0.5909393508918583
-windowed theta_w,0.4545088610611856
-windowed tajimas_d,0.902928619645536
-windowed hudson fst,1.4326087292283773
-windowed weir-cockerham fst,148.74697865499184
-windowed dxy,0.7160597089678049
-garud h (1000-SNP windows),18.486401803791523
-nsl (per variant),376.6844861791469
-windowed mean nsl,0.4217212903313339
-sfs (West Africa),0.035525043960660696
-joint sfs,0.05048859631642699
-TOTAL_COMPUTE,565.9502806793898
-TOTAL_WITH_IO,682.2067559100688
+load_data,114.93712253682315
+allele counts (both populations),2.806882710661739
+haplotypes (West Africa),15.134463283233345
+windowed pi,0.5893171890638769
+windowed theta_w,0.4553636438213289
+windowed tajimas_d,0.905153966974467
+windowed hudson fst,1.4402998839505017
+windowed weir-cockerham fst,245.03014281764627
+windowed dxy,0.7168124010786414
+garud h (1000-SNP windows),18.88115314906463
+nsl (per variant),376.5279462598264
+windowed mean nsl,0.4297503512352705
+sfs (West Africa),0.03588717896491289
+joint sfs,0.050517503172159195
+TOTAL_COMPUTE,663.0036903386936
+TOTAL_WITH_IO,777.9408128755167
 not covered: theta_h,
 not covered: theta_l,
 not covered: fay_wu_h,
