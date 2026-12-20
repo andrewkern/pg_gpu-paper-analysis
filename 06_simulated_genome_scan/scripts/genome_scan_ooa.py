@@ -50,7 +50,10 @@ Outputs (under 06_simulated_genome_scan/)
     tables/ld_decay.csv                          per-bin moments-LD stats per pop
     tables/joint_sfs.npy, r2_heatmap.npy,
     tables/r2_heatmap_pos.npy                    caches for replot.py
-    tables/chromosome_summary.json               scalar summaries
+    tables/chromosome_summary.json               scalar summaries and the
+                                                 wall time of each phase
+    tables/scan_chunk_timing.csv                 per chunk: waiting for data
+                                                 and computing
     figures/genome_scan_ooa.{pdf,png}            composite scan + LD/SFS column
     figures/multiscale_ooa.{pdf,png}             pi & Tajima's D at 3 window scales
     figures/ld_ooa.{pdf,png}                     standalone LD decay + r^2 heatmap
@@ -188,7 +191,12 @@ def run_one_pass_scan(stream, populations):
     -- instead of one dispatch per stat -- means chr15 is read once,
     not nine times.
 
-    Returns ``(windowed_by_scale, garud_df, marginal_sfs_by_pop, joint_sfs)``.
+    Each chunk's time is split in two: waiting for the stream to deliver
+    it (reading and decoding from the store that the prefetch did not
+    hide) and computing its statistics.
+
+    Returns ``(windowed_by_scale, garud_df, marginal_sfs_by_pop, joint_sfs,
+    chunk_timing_df)``.
     """
     # Plain-list pop indices for the per-chunk sample_sets setter, which
     # only accepts list values (streaming source hands them as numpy arrays).
@@ -203,6 +211,8 @@ def run_one_pass_scan(stream, populations):
 
     t_scan = time.perf_counter()
     n_chunks = len(stream._chunks)
+    timing = []
+    t_w0 = time.perf_counter()  # when the loop starts waiting for a chunk
     for ci, (left, right, chunk_hm) in enumerate(stream.iter_gpu_chunks()):
         t_c0 = time.perf_counter()
         # Register the Garud subsamples as named pops on this chunk so
@@ -266,17 +276,24 @@ def run_one_pass_scan(stream, populations):
 
         del chunk_hm
         free_gpu()
+        t_end = time.perf_counter()
+        timing.append({"chunk": ci, "left": left, "right": right,
+                       "wait_for_data_s": t_c0 - t_w0, "compute_s": t_end - t_c0})
         print(f"  chunk {ci+1}/{n_chunks} "
-              f"[{left/1e6:.1f}-{right/1e6:.1f} Mb] in "
-              f"{time.perf_counter()-t_c0:.1f}s", flush=True)
+              f"[{left/1e6:.1f}-{right/1e6:.1f} Mb] waited "
+              f"{t_c0 - t_w0:.1f}s, computed {t_end - t_c0:.1f}s", flush=True)
+        t_w0 = time.perf_counter()
 
-    print(f"  one-pass total wall: {time.perf_counter()-t_scan:,.1f}s")
+    timing_df = pd.DataFrame(timing)
+    print(f"  one-pass total wall: {time.perf_counter()-t_scan:,.1f}s "
+          f"(waiting for data {timing_df.wait_for_data_s.sum():,.1f}s, "
+          f"computing {timing_df.compute_s.sum():,.1f}s)")
     windowed_out = {label: (pd.concat(parts, ignore_index=True)
                              if parts else pd.DataFrame())
                     for label, parts in windowed.items()}
     garud_df = (pd.concat(garud_parts, ignore_index=True)
                 if garud_parts else pd.DataFrame())
-    return windowed_out, garud_df, marginal_sfs, joint
+    return windowed_out, garud_df, marginal_sfs, joint, timing_df
 
 
 def run_ld_decay(stream, populations, bp_bins, *,
@@ -747,10 +764,12 @@ def main():
     FIGURES_DIR.mkdir(parents=True, exist_ok=True)
 
     print(f"Opening {zarr_path} (chunk_bp={CHUNK_BP:,}) ...")
+    t_start = time.perf_counter()
     stream = HaplotypeMatrix.from_zarr(
         str(zarr_path), streaming="always",
         chunk_bp=CHUNK_BP, prefetch=PREFETCH, pop_assignment=str(pop_file),
     )
+    t_open = time.perf_counter() - t_start
     n_haps_per_pop = len(stream.sample_sets[POPS[0]])
     chrom_len = stream.chrom_end
     x_lo_mb = SCAN_X_LO_MB
@@ -761,8 +780,11 @@ def main():
     # scale, marginal + joint SFS, Garud's H per pop. All reduce by
     # chunk, so one walk through iter_gpu_chunks() does them all.
     print("Single-pass scan: windowed + SFS + Garud ...")
-    windows_by_scale, garud_df, sfs_by_pop, joint = run_one_pass_scan(
+    t0 = time.perf_counter()
+    windows_by_scale, garud_df, sfs_by_pop, joint, chunk_timing = run_one_pass_scan(
         stream, POPS)
+    t_scan = time.perf_counter() - t0
+    chunk_timing.to_csv(TABLES_DIR / "scan_chunk_timing.csv", index=False)
     for label, _ in WINDOW_SCALES:
         windows_by_scale[label].to_csv(
             TABLES_DIR / f"windowed_stats_{label}.csv", index=False)
@@ -779,8 +801,8 @@ def main():
                                 subsample=LD_SUBSAMPLE,
                                 max_snps_per_probe=LD_DECAY_MAX_SNPS,
                                 min_maf=LD_DECAY_MIN_MAF)
-    print(f"  {len(ld_decay_df)} bin x pop entries "
-          f"in {time.perf_counter()-t0:.1f}s")
+    t_ld = time.perf_counter() - t0
+    print(f"  {len(ld_decay_df)} bin x pop entries in {t_ld:.1f}s")
     ld_decay_df.to_csv(TABLES_DIR / "ld_decay.csv", index=False)
     # Headline plot uses naive mean r^2 per pop (matches the convention
     # most empirical LD-decay figures use). The moments-LD columns
@@ -805,8 +827,8 @@ def main():
     )
     np.save(TABLES_DIR / "r2_heatmap.npy", r2_mat)
     np.save(TABLES_DIR / "r2_heatmap_pos.npy", hm_pos)
-    print(f"  {r2_mat.shape[0]} SNPs x {n_hm_haps:,} haps "
-          f"in {time.perf_counter()-t0:.1f}s")
+    t_heatmap = time.perf_counter() - t0
+    print(f"  {r2_mat.shape[0]} SNPs x {n_hm_haps:,} haps in {t_heatmap:.1f}s")
 
     main_df = windows_by_scale[MAIN_SCALE]
     w = (main_df["end"] - main_df["start"]).astype(float).values
@@ -816,6 +838,19 @@ def main():
         return float(np.average(v[msk], weights=w[msk])) if msk.any() else float("nan")
     n_ld_sub = min(LD_SUBSAMPLE, n_haps_per_pop)
     summary = {
+        # Wall-clock seconds of each phase. The one-pass scan's time is
+        # split into waiting for the stream to deliver each chunk (reading
+        # and decoding the store, where the prefetch did not hide it) and
+        # computing; scan_chunk_timing.csv has the split per chunk.
+        "timing_s": {
+            "open_store": t_open,
+            "one_pass_scan": t_scan,
+            "one_pass_scan_waiting_for_data": float(chunk_timing.wait_for_data_s.sum()),
+            "one_pass_scan_computing": float(chunk_timing.compute_s.sum()),
+            "ld_decay": t_ld,
+            "ld_heatmap": t_heatmap,
+            "total": time.perf_counter() - t_start,
+        },
         "chromosome": stream.chrom,
         "chromosome_length": chrom_len,
         "haplotypes_per_pop": n_haps_per_pop,

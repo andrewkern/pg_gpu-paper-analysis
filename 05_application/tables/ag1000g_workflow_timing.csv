@@ -1,17 +1,17 @@
 step,time_s
-load_data,28.537576913833618
-gpu_transfer,22.94025182723999
-"diversity (pi, theta_w, tajimas_d, theta_h, theta_l)",1.9788551721721888
-"neutrality tests (fay_wu_h, normalized_fay_wu_h, zeng_e)",0.17841904610395432
-"divergence (fst, fst_wc, dxy, da)",0.7350063724443316
-"garud_h (h1, h12, h123, h2h1)",1.4087935290299356
-mean_nsl,14.648768854793161
-pi(pop1),0.15491097327321768
-pi(pop2),0.15366122219711542
-tajimas_d(pop1),0.1593729266896844
-"fst_hudson(pop1, pop2)",0.32325064903125167
-"dxy(pop1, pop2)",0.33652797620743513
-sfs(pop1),0.17127940617501736
-"joint_sfs(pop1, pop2)",0.32856089901179075
-TOTAL_COMPUTE,20.577407027129084
-TOTAL_WITH_IO,72.05523576820269
+load_data,27.11275005340576
+gpu_transfer,22.496800661087036
+"diversity (pi, theta_w, tajimas_d, theta_h, theta_l)",1.409571047872305
+"neutrality tests (fay_wu_h, normalized_fay_wu_h, zeng_e)",0.1675445376895368
+"divergence (fst, fst_wc, dxy, da)",0.7556000621989369
+"garud_h (h1, h12, h123, h2h1)",0.7340428489260375
+mean_nsl,14.529351016972214
+pi(pop1),0.15725550195202231
+pi(pop2),0.15361175499856472
+tajimas_d(pop1),0.15537695633247495
+"fst_hudson(pop1, pop2)",0.3077009771950543
+"dxy(pop1, pop2)",0.3078786307014525
+sfs(pop1),0.15249178698286414
+"joint_sfs(pop1, pop2)",0.3134113447740674
+TOTAL_COMPUTE,19.14383646659553
+TOTAL_WITH_IO,68.75338718108833
