@@ -54,7 +54,8 @@ Outputs (under 06_simulated_genome_scan/)
                                                  wall time of each phase
     tables/scan_chunk_timing.csv                 per chunk: waiting for data
                                                  and computing
-    figures/genome_scan_ooa.{pdf,png}            composite scan + LD/SFS column
+    figures/genome_scan_ooa_scan.{pdf,png}       windowed statistics along the chromosome
+    figures/genome_scan_ooa_summary.{pdf,png}    joint SFS, LD decay, r^2 heatmap and its densest block
     figures/multiscale_ooa.{pdf,png}             pi & Tajima's D at 3 window scales
     figures/ld_ooa.{pdf,png}                     standalone LD decay + r^2 heatmap
 """
@@ -531,11 +532,10 @@ def _scan_panel(ax, x_mb, series, ylabel, title, hline=None, legend=False):
         ax.plot(x_mb, _smooth(y), color=color, alpha=0.95, lw=1.0, label=label)
     if hline is not None:
         ax.axhline(hline, color="0.5", lw=0.5, ls="--")
-    ax.set_ylabel(ylabel, fontsize=10)
-    ax.set_title(title, fontsize=11, fontweight="bold", loc="left", pad=2)
-    ax.tick_params(labelsize=9)
+    ax.set_ylabel(ylabel)
+    ax.set_title(title, fontweight="bold", loc="left", pad=2)
     if legend:
-        ax.legend(loc="upper right", fontsize=10, ncol=2, framealpha=0.9)
+        ax.legend(loc="upper right", ncol=2, framealpha=0.9)
 
 
 def _draw_ld_decay(ax, ld_r2, n_ld_sub, title_size=10, title=None):
@@ -544,17 +544,16 @@ def _draw_ld_decay(ax, ld_r2, n_ld_sub, title_size=10, title=None):
         mids, mean_r2 = ld_r2[p]
         ax.plot(mids, mean_r2, "o-", color=POP_COLORS[p], lw=1.5, ms=5, label=p)
     ax.set_xscale("log")
-    ax.set_xlabel("Distance between SNPs (bp)", fontsize=10)
-    ax.set_ylabel(r"mean $r^2$", fontsize=10)
+    ax.set_xlabel("Distance between SNPs (bp)")
+    ax.set_ylabel(r"mean $r^2$")
     ax.set_ylim(bottom=0)
     ax.grid(True, which="both", alpha=0.3)
-    ax.tick_params(labelsize=9)
-    ax.legend(fontsize=9, title="population", title_fontsize=9)
+    ax.legend()
     if title is None:
         title = (f"LD decay (mean $r^2$, MAF $\\geq$ {LD_DECAY_MIN_MAF})\n"
                  f"{n_ld_sub:,} haps/pop")
     if title:
-        ax.set_title(title, fontsize=title_size, fontweight="bold", loc="left")
+        ax.set_title(title, fontweight="bold", loc="left")
 
 
 def _densest_block(r2, frac=0.12):
@@ -588,10 +587,8 @@ def _draw_r2_heatmap(ax, r2_mat, hm_pos, chrom, region, n_hm_haps,
     im = ax.imshow(r2f.T, cmap="magma", vmin=0, vmax=1, origin="lower",
                    interpolation="none", extent=extent, aspect="equal")
     cb = ax.figure.colorbar(im, ax=ax, fraction=0.046, pad=0.04, label=r"$r^2$")
-    cb.ax.tick_params(labelsize=8)
-    ax.set_xlabel(f"chr{chrom} position (Mb)", fontsize=10)
-    ax.set_ylabel(f"chr{chrom} position (Mb)", fontsize=10)
-    ax.tick_params(labelsize=8)
+    ax.set_xlabel(f"chr{chrom} position (Mb)")
+    ax.set_ylabel(f"chr{chrom} position (Mb)")
     if with_inset:
         i0, i1 = _densest_block(r2f, frac=0.14)
         z0 = float(hm_pos[i0]) / 1e6
@@ -602,7 +599,7 @@ def _draw_r2_heatmap(ax, r2_mat, hm_pos, chrom, region, n_hm_haps,
                      extent=[z0, z1, z0, z1], aspect="equal")
         axins.set_xticks([z0, z1]); axins.set_yticks([z0, z1])
         axins.tick_params(labelsize=7)
-        axins.set_title(f"zoom {z0:.3f}-{z1:.3f} Mb", fontsize=8,
+        axins.set_title(f"zoom {z0:.3f}-{z1:.3f} Mb",
                         fontweight="bold")
         ax.indicate_inset_zoom(axins, edgecolor="white", lw=1.0, alpha=0.9)
     if title is None:
@@ -610,96 +607,93 @@ def _draw_r2_heatmap(ax, r2_mat, hm_pos, chrom, region, n_hm_haps,
                  f"chr{chrom}:{region[0]/1e6:.2f}-{region[1]/1e6:.2f} Mb, "
                  f"{r2_mat.shape[0]} SNPs x {n_hm_haps:,} haps")
     if title:
-        ax.set_title(title, fontsize=title_size, fontweight="bold", loc="left")
+        ax.set_title(title, fontweight="bold", loc="left")
+
+
+# The manuscript includes both chr15 figures at the full 6.5 in text width,
+# so they are drawn at that width and their type prints at the size set.
+PRINT_WIDTH_IN = 6.5
 
 
 def plot_composite(df_main, garud_df, joint, ld_r2, r2_mat, hm_pos, n_hm_haps,
                    chrom, x_lo_mb, chrom_len, n_haps_per_pop, scale_label,
                    ld_region, n_garud_sub, n_joint_target, n_ld_sub,
                    subtitle_extra, out_base):
+    """The chr15 scan as two figures: ``{out_base}_scan``, the windowed
+    statistics along the chromosome, and ``{out_base}_summary``, the joint
+    SFS and the LD summaries."""
+    _plot_scan(df_main, garud_df, chrom, x_lo_mb, chrom_len, ld_region,
+               n_garud_sub, f"{out_base}_scan")
+    _plot_summary(joint, ld_r2, r2_mat, hm_pos, chrom, f"{out_base}_summary")
+
+
+def _plot_scan(df_main, garud_df, chrom, x_lo_mb, chrom_len, ld_region,
+               n_garud_sub, out_base):
     afr, eur = POPS
     x = df_main["center"].values / 1e6
     gx = garud_df["center"].values / 1e6 if not garud_df.empty else None
     div_color = "0.15"
 
-    sns.set_theme(style="darkgrid", context="paper", font_scale=1.0)
-    fig = plt.figure(figsize=(17, 12))
-    outer = GridSpec(1, 2, figure=fig, width_ratios=[2.4, 1], wspace=0.16,
-                     left=0.05, right=0.97, top=0.93, bottom=0.06)
-    left_gs = outer[0, 0].subgridspec(7, 1, hspace=0.28)
-    right_gs = outer[0, 1].subgridspec(3, 1, height_ratios=[2, 2, 3], hspace=0.20)
-
-    scan_axes = []
-    def left(i):
-        ax = fig.add_subplot(left_gs[i, 0])
-        scan_axes.append(ax)
-        return ax
-
-    _scan_panel(left(0), x,
-                [(df_main[f"pi_{afr}"].values, POP_COLORS[afr], afr),
-                 (df_main[f"pi_{eur}"].values, POP_COLORS[eur], eur)],
-                r"$\pi$ / bp", "Nucleotide diversity", legend=True)
-    _scan_panel(left(1), x,
-                [(df_main[f"theta_w_{afr}"].values, POP_COLORS[afr], afr),
-                 (df_main[f"theta_w_{eur}"].values, POP_COLORS[eur], eur)],
-                r"$\theta_W$ / bp", "Watterson's theta")
-    _scan_panel(left(2), x,
-                [(df_main[f"tajimas_d_{afr}"].values, POP_COLORS[afr], afr),
-                 (df_main[f"tajimas_d_{eur}"].values, POP_COLORS[eur], eur)],
-                "D", "Tajima's D", hline=0.0)
-    _scan_panel(left(3), x,
-                [(df_main[f"normalized_fay_wu_h_{afr}"].values, POP_COLORS[afr], afr),
-                 (df_main[f"normalized_fay_wu_h_{eur}"].values, POP_COLORS[eur], eur)],
-                "H*", "Fay & Wu's H*", hline=0.0)
-    ax_g = left(4)
+    sns.set_theme(style="darkgrid", context="paper", font_scale=0.8)
+    fig, axes = plt.subplots(7, 1, figsize=(PRINT_WIDTH_IN, 8.0), sharex=True,
+                             layout="constrained")
+    pops = lambda stat: [(df_main[f"{stat}_{p}"].values, POP_COLORS[p], p) for p in POPS]
+    _scan_panel(axes[0], x, pops("pi"), r"$\pi$ / bp", "Nucleotide diversity", legend=True)
+    _scan_panel(axes[1], x, pops("theta_w"), r"$\theta_W$ / bp", "Watterson's theta")
+    _scan_panel(axes[2], x, pops("tajimas_d"), "D", "Tajima's D")
+    _scan_panel(axes[3], x, pops("normalized_fay_wu_h"), "H*", "Fay & Wu's H*", hline=0.0)
     if gx is not None:
-        _scan_panel(ax_g, gx,
-                    [(garud_df[f"garud_h12_{afr}"].values, POP_COLORS[afr], afr),
-                     (garud_df[f"garud_h12_{eur}"].values, POP_COLORS[eur], eur)],
+        _scan_panel(axes[4], gx,
+                    [(garud_df[f"garud_h12_{p}"].values, POP_COLORS[p], p) for p in POPS],
                     "H12", f"Garud's $H_{{12}}$ (10 kb windows, "
-                           f"{n_garud_sub:,}-hap subsample/pop)")
-    _scan_panel(left(5), x, [(df_main["fst"].values, div_color, None)],
+                           f"{n_garud_sub:,}-haplotype subsample per population)")
+    _scan_panel(axes[5], x, [(df_main["fst"].values, div_color, None)],
                 r"$F_{ST}$", f"Hudson $F_{{ST}}$ ({afr} vs {eur})")
-    _scan_panel(left(6), x, [(df_main["dxy"].values, div_color, None)],
-                r"$D_{xy}$", f"$D_{{xy}}$ ({afr} vs {eur})")
-
-    for i, ax in enumerate(scan_axes):
+    _scan_panel(axes[6], x, [(df_main["dxy"].values, div_color, None)],
+                r"$d_{XY}$", f"$d_{{XY}}$ ({afr} vs {eur})")
+    for ax in axes:
         ax.set_xlim(x_lo_mb, chrom_len / 1e6)
         ax.axvspan(ld_region[0] / 1e6, ld_region[1] / 1e6, color="#e74c3c",
                    alpha=0.12, zorder=0)
-        if i < len(scan_axes) - 1:
-            ax.set_xticklabels([])
-        else:
-            ax.set_xlabel(f"chr{chrom} position (Mb)", fontsize=10)
-    scan_axes[0].text((ld_region[0] + ld_region[1]) / 2e6,
-                      scan_axes[0].get_ylim()[1], "LD panel", ha="center",
-                      va="bottom", fontsize=10, fontweight="bold",
-                      color="#c0392b",
-                      bbox=dict(boxstyle="round,pad=0.18", fc="white",
-                                ec="#c0392b", lw=0.8, alpha=0.9))
+    axes[-1].set_xlabel(f"chr{chrom} position (Mb)")
+    _save(fig, out_base)
 
-    ax_j = fig.add_subplot(right_gs[0, 0])
+
+def _plot_summary(joint, ld_r2, r2_mat, hm_pos, chrom, out_base):
+    afr, eur = POPS
+    sns.set_theme(style="darkgrid", context="paper", font_scale=0.8)
+    fig, axes = plt.subplots(2, 2, figsize=(PRINT_WIDTH_IN, 5.6), layout="constrained")
+    ax_j, ax_ld, ax_hm, ax_zoom = axes.flatten()
+
     n1 = min(40, joint.shape[0]); n2 = min(40, joint.shape[1])
     im = ax_j.imshow(np.log10(joint[:n1, :n2].T + 1.0), origin="lower",
                      aspect="equal", cmap="viridis", interpolation="nearest")
-    ax_j.set_xlabel(f"{afr} derived allele count", fontsize=8)
-    ax_j.set_ylabel(f"{eur} derived allele count", fontsize=8)
-    ax_j.set_title(f"Joint SFS (projected to {n_joint_target} haps/pop)",
-                    fontsize=11, fontweight="bold", pad=4, loc="left")
-    ax_j.tick_params(labelsize=7)
-    cb = plt.colorbar(im, ax=ax_j, fraction=0.046, pad=0.04, shrink=0.85)
-    cb.ax.tick_params(labelsize=7)
+    ax_j.grid(False)
+    ax_j.set_xlabel(f"{afr} derived allele count")
+    ax_j.set_ylabel(f"{eur} derived allele count")
+    ax_j.set_title("Joint SFS", fontweight="bold", loc="left")
+    fig.colorbar(im, ax=ax_j, fraction=0.046, pad=0.04, label=r"$\log_{10}$(sites + 1)")
 
-    _draw_ld_decay(fig.add_subplot(right_gs[1, 0]), ld_r2, n_ld_sub,
-                   title_size=11, title=r"LD decay (mean $r^2$)")
-    _draw_r2_heatmap(fig.add_subplot(right_gs[2, 0]), r2_mat, hm_pos, chrom,
-                     ld_region, n_hm_haps, with_inset=True, title_size=11,
-                     title="LD heatmap")
+    _draw_ld_decay(ax_ld, ld_r2, None, title=r"LD decay (mean $r^2$)")
 
-    fig.suptitle(f"two population out-of-Africa (OOA_2T12, Tennessen; 2012), "
-                 f"chr{chrom}: {n_haps_per_pop:,} haplotypes/population, "
-                 f"{subtitle_extra}, {scale_label} windows",
-                 fontsize=13, fontweight="bold", y=0.985)
+    _draw_r2_heatmap(ax_hm, r2_mat, hm_pos, chrom, None, None, with_inset=False,
+                     title="Pairwise $r^2$")
+    ax_hm.grid(False)
+    if r2_mat.size:
+        # The densest LD block, as its own panel, marked by a box on the heatmap.
+        r2f = np.nan_to_num(r2_mat, nan=0.0)
+        i0, i1 = _densest_block(r2f, frac=0.14)
+        z0, z1 = float(hm_pos[i0]) / 1e6, float(hm_pos[i1 - 1]) / 1e6
+        im = ax_zoom.imshow(r2f[i0:i1, i0:i1].T, cmap="magma", vmin=0, vmax=1,
+                            origin="lower", interpolation="none",
+                            extent=[z0, z1, z0, z1], aspect="equal")
+        fig.colorbar(im, ax=ax_zoom, fraction=0.046, pad=0.04, label=r"$r^2$")
+        ax_hm.add_patch(plt.Rectangle((z0, z0), z1 - z0, z1 - z0, fill=False,
+                                      edgecolor="white", linewidth=0.8))
+        ax_zoom.set_xlabel(f"chr{chrom} position (Mb)")
+        ax_zoom.set_ylabel(f"chr{chrom} position (Mb)")
+        ax_zoom.set_title(f"Densest block, {z0:.3f}-{z1:.3f} Mb", fontweight="bold", loc="left")
+    ax_zoom.grid(False)
     _save(fig, out_base)
 
 

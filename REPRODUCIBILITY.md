@@ -35,5 +35,6 @@ into the parent repo's `figures/`.
 | `ag1000g_genome_scan.png` | `05_application/scripts/ag1000g_workflow.py` (run `build_populations.py` first so the pop assignments are on disk) | `make 05_application/ag1000g_workflow` |
 | `ag1000g_lostruct.pdf` | `05_application/scripts/ag1000g_lostruct.py` | `make 05_application/ag1000g_lostruct` |
 | `local_pca.png` | `05_application/scripts/local_pca.py` | `make 05_application/local_pca` |
-| `genome_scan_ooa.pdf` | `06_simulated_genome_scan/scripts/genome_scan_ooa.py` (after `simulate_ooa_genome.py` + `ts_to_vcz.py`) | `make 06_simulated_genome_scan` |
+| `genome_scan_ooa_scan.pdf`, `genome_scan_ooa_summary.pdf` | `06_simulated_genome_scan/scripts/genome_scan_ooa.py` (after `simulate_ooa_genome.py` + `ts_to_vcz.py`) | `make 06_simulated_genome_scan` |
+| (both, from the saved tables) | `06_simulated_genome_scan/scripts/replot.py` | `make 06_simulated_genome_scan/replot` |
 
