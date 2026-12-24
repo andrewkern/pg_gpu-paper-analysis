@@ -75,6 +75,7 @@ endef
                        02_performance/benchmark_3R_replot \
                        02_performance/benchmark_simulated \
                        02_performance/benchmark_simulated_replot \
+                       02_performance/benchmark_plink_from_file \
         03_scaling 03_scaling/scaling_samples_variants \
         05_application 05_application/build_populations \
                        05_application/ag1000g_workflow \
@@ -218,6 +219,11 @@ clean-caches:
 # Rebuild the simulated-data figure from the committed table, timing nothing.
 02_performance/benchmark_simulated_replot:
 	$(call timed,$(PIXI_PY) 02_performance/scripts/benchmark_simulated.py --replot)
+
+# pg_gpu against PLINK2 with both timed from a file to the result; for the
+# comparison, run it on the same quiet host as the timing runs.
+02_performance/benchmark_plink_from_file:
+	$(call timed,$(PIXI_PY) 02_performance/scripts/benchmark_simulated.py --plink-from-file)
 
 # -----------------------------------------------------------------------
 # 03_scaling -- sample-size + variant-count sweeps

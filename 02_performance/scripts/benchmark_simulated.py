@@ -12,6 +12,10 @@ Produces:
 With --replot, rebuilds the figure from the committed
 tables/benchmark_simulated.csv without timing anything; that mode needs
 no GPU and does not rewrite the table.
+
+With --plink-from-file, times only pg_gpu and PLINK2 for the two
+statistics both compute, each from a file to the result, and writes
+tables/benchmark_plink_from_file.csv; it rewrites nothing else.
 """
 
 import argparse
@@ -35,6 +39,7 @@ OUT_DIR_TBL = "02_performance/tables"
 PLINK2 = os.path.expanduser("~/bin/plink2")
 N_DIP = 500  # diploid individuals per population
 TABLE = f"{OUT_DIR_TBL}/benchmark_simulated.csv"
+TABLE_FROM_FILE = f"{OUT_DIR_TBL}/benchmark_plink_from_file.csv"
 FIGURE = f"{OUT_DIR_FIG}/benchmark_simulated.pdf"
 
 # Okabe-Ito colours, one per tool, the same in every figure of the paper.
@@ -168,12 +173,11 @@ def make_figure(df, outpath):
     print(f"Figure saved to {outpath}")
 
 
-def run_benchmarks():
-    """Simulate the data, time each tool, and write the table."""
-    import allel
+def simulated_matrix():
+    """The simulated data as a HaplotypeMatrix of sites whose present
+    alleles are exactly 0 and 1, with the two populations set."""
     import cupy as cp
-    from pg_gpu import (GenotypeMatrix, HaplotypeMatrix, diversity,
-                        divergence, decomposition, sfs)
+    from pg_gpu import HaplotypeMatrix
 
     ts = simulate()
     hm = HaplotypeMatrix.from_ts(ts)
@@ -190,6 +194,96 @@ def run_benchmarks():
         "pop2": list(range(n_half, n_hap)),
     }
     print(f"  {n_hap} haplotypes x {hm.num_variants:,} biallelic variants")
+    return hm
+
+
+def time_command(cmd, n_iter=3):
+    """Median wall time of a command, after one untimed run."""
+    subprocess.run(cmd, capture_output=True, check=True)
+    times = []
+    for _ in range(n_iter):
+        t0 = time.perf_counter()
+        subprocess.run(cmd, capture_output=True, check=True)
+        times.append(time.perf_counter() - t0)
+    return np.median(times)
+
+
+def run_plink_from_file():
+    """Time pg_gpu and PLINK2 from a file to the result, for the two
+    statistics both compute: Hudson FST and a 10-component PCA.
+
+    Each tool reads its input inside the timed call, so the times compare
+    like with like. Two inputs: the same VCF for both tools, and each
+    tool's own binary format (PLINK2 a .bed, pg_gpu a VCZ store). The
+    files are in the page cache for both tools: each call is timed after
+    one untimed call. A PLINK2 time also holds the start of its process.
+    """
+    import cupy as cp
+    from pg_gpu import GenotypeMatrix, HaplotypeMatrix, decomposition, divergence
+
+    hm = simulated_matrix()
+    n_half = hm.num_haplotypes // 2
+    pops = {"pop1": list(range(n_half)), "pop2": list(range(n_half, 2 * n_half))}
+    tmpdir = tempfile.mkdtemp()
+    prefix, pop_path = export_vcf_and_plink(hm, tmpdir)
+    vcf_path = os.path.join(tmpdir, "data.vcf")
+    vcz_path = os.path.join(tmpdir, "data.vcz")
+    # to_zarr writes the contig fields that from_zarr needs only when it is
+    # given a contig name; the VCF names the contig "1".
+    hm.to_zarr(vcz_path, contig_name="1")
+    del hm
+
+    def pg_fst(load, path):
+        def run():
+            m = load(path)
+            m.sample_sets = pops
+            return float(divergence.fst_hudson(m, "pop1", "pop2"))
+        return run
+
+    def pg_pca(load, path):
+        return lambda: cp.asnumpy(cp.asarray(
+            decomposition.pca_dosage(load(path), n_components=10)[0]))
+
+    def plink(source, *args):
+        return [PLINK2, *source, *args, "--allow-extra-chr",
+                "--out", os.path.join(tmpdir, "from_file")]
+
+    inputs = {
+        "same VCF": (HaplotypeMatrix.from_vcf, GenotypeMatrix.from_vcf, vcf_path,
+                     ["--vcf", vcf_path]),
+        "own binary format": (HaplotypeMatrix.from_zarr, GenotypeMatrix.from_zarr,
+                              vcz_path, ["--bfile", prefix]),
+    }
+    rows = []
+    for label, (load_hap, load_geno, path, source) in inputs.items():
+        for stat, pg_fn, cmd in (
+                ("fst_hudson", pg_fst(load_hap, path),
+                 plink(source, "--fst", "POP", "--pheno", pop_path)),
+                ("pca (10 PCs)", pg_pca(load_geno, path), plink(source, "--pca", "10"))):
+            t_pg = bench(pg_fn, sync_gpu=True)
+            t_plink = time_command(cmd)
+            rows.append({"statistic": stat, "input": label,
+                         "pg_gpu_s": t_pg, "plink_s": t_plink})
+            print(f"  {stat:>14s} from {label:<18s} pg_gpu {t_pg:8.4f}s  "
+                  f"PLINK2 {t_plink:8.4f}s  ({t_plink / t_pg:.1f}x)", flush=True)
+
+    df = pd.DataFrame(rows)
+    df.to_csv(TABLE_FROM_FILE, index=False)
+    print(f"\nSaved to {TABLE_FROM_FILE}")
+    import shutil
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    return df
+
+
+def run_benchmarks():
+    """Simulate the data, time each tool, and write the table."""
+    import allel
+    import cupy as cp
+    from pg_gpu import (GenotypeMatrix, HaplotypeMatrix, diversity,
+                        divergence, decomposition, sfs)
+
+    hm = simulated_matrix()
+    n_hap = hm.num_haplotypes
 
     # Build allel objects
     # The site filters return a matrix on the GPU; scikit-allel needs host arrays.
@@ -326,7 +420,14 @@ def main():
                         help="rebuild the figure from "
                              "tables/benchmark_simulated.csv without timing "
                              "anything")
+    parser.add_argument("--plink-from-file", action="store_true",
+                        help="time only pg_gpu and PLINK2, each from a file "
+                             "to the result, into "
+                             "tables/benchmark_plink_from_file.csv")
     args = parser.parse_args()
+    if args.plink_from_file:
+        run_plink_from_file()
+        return
 
     # The replot reads the table but never writes it back, so the committed
     # timings keep every digit.
