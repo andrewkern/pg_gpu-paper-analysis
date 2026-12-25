@@ -1,0 +1,2 @@
+n_diploids,n_sites,min_maf,pg_gpu_s,plink_s,pg_gpu_first_run_s,plink_first_run_s,plink_threads,max_abs_diff
+50000,193492,0.01,372.1796731702052,1108.014988528099,378.7217844389379,1180.104810448829,48,2.581268532253489e-14
